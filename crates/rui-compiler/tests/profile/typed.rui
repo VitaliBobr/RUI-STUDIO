@@ -1,0 +1,1 @@
+Window Demo { Button save "Сохранить" -> save_click(event) }

@@ -1,0 +1,1 @@
+Window Demo { Label value { text: bind(username) } }

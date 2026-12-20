@@ -1,0 +1,21 @@
+[package]
+name = "rui-studio"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+studio-core.workspace = true
+rui-egui.workspace = true
+rui-runtime.workspace = true
+egui.workspace = true
+eframe = {workspace = true, features = ["clipboard"]}
+
+[dev-dependencies]
+image = {version = "=0.25.10", default-features = false, features = ["png"]}
+egui_kittest = { version = "=0.38.1", features = ["wgpu"] }

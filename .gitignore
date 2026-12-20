@@ -1,0 +1,11 @@
+/target/
+*.swp
+*.tmp
+.idea/
+.vscode/
+.DS_Store
+
+/Greeting.rui
+/apps/rui-studio/rui-preview.png
+/Greeting.rs
+*.rui-build/

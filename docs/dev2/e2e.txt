@@ -1,0 +1,20 @@
+   Compiling studio-core v0.1.0-dev (<repo>/crates/studio-core)
+    Finished `release` profile [optimized] target(s) in 1.84s
+     Running unittests src/lib.rs (target/release/build/studio-core/eb104ed860b1ae2b/out/studio_core-eb104ed860b1ae2b)
+
+running 6 tests
+test tests::malformed_rust_never_partially_adds_action ... ok
+test tests::export_is_self_contained_and_never_replaces_a_project ... ok
+test tests::edit_move_save_undo_external_change ... ok
+test tests::source_error_keeps_form_and_blocks_save ... ok
+test tests::create_method_as_one_edit_and_keep_body ... ok
+test tests::exported_application has been running for over 60 seconds
+test tests::exported_application ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 121.22s
+
+   Doc-tests studio_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

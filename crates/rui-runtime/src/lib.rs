@@ -1,0 +1,293 @@
+//! Runtime shared by generated code and the Studio preview. No windowing dependency.
+use rui_model::{DeclKey, FormPlan, Kind};
+use std::collections::{BTreeMap, HashSet};
+mod ownership;
+pub use ownership::{DynamicId, FormId, RequestId, Runtime, Stale};
+
+macro_rules! text_field {
+    ($field:ident) => {
+        #[derive(Default, Debug)]
+        pub struct $field(String);
+        impl $field {
+            pub fn new(value: impl Into<String>) -> Self {
+                Self(value.into())
+            }
+            pub fn text(&self) -> &str {
+                &self.0
+            }
+            pub fn set_text(&mut self, value: impl Into<String>) {
+                self.0 = value.into();
+            }
+        }
+    };
+}
+text_field!(Label);
+text_field!(TextBox);
+text_field!(Button);
+macro_rules! control {
+    ($kind:ident,$limit:literal) => {
+        #[derive(Default, Debug)]
+        pub struct $kind {
+            caption: String,
+            value: u8,
+        }
+        impl $kind {
+            pub fn new(caption: String, value: u8) -> Self {
+                Self {
+                    caption,
+                    value: value.min($limit),
+                }
+            }
+            pub fn text(&self) -> &str {
+                &self.caption
+            }
+            pub fn set_text(&mut self, text: impl Into<String>) {
+                self.caption = text.into();
+            }
+            pub fn value(&self) -> u8 {
+                self.value
+            }
+            pub fn set_value(&mut self, value: u8) {
+                self.value = value.min($limit);
+            }
+        }
+    };
+}
+text_field!(Image);
+macro_rules! choice {
+    ($kind:ident) => {
+        #[derive(Debug, Default)]
+        pub struct $kind {
+            items: String,
+            index: u8,
+        }
+        impl $kind {
+            pub fn new(items: String, index: u8) -> Self {
+                let mut me = Self { items, index: 0 };
+                me.set_value(index);
+                me
+            }
+            pub fn value(&self) -> u8 {
+                self.index
+            }
+            pub fn text(&self) -> &str {
+                &self.items
+            }
+            pub fn selected(&self) -> &str {
+                self.items
+                    .split('|')
+                    .nth(usize::from(self.index))
+                    .unwrap_or_default()
+            }
+            pub fn set_value(&mut self, v: u8) {
+                self.index = v.min(self.items.split('|').count().saturating_sub(1).min(100) as u8);
+            }
+            pub fn set_text(&mut self, s: impl Into<String>) {
+                self.items = s.into();
+                self.set_value(self.index);
+            }
+        }
+    };
+}
+choice!(ComboBox);
+choice!(RadioButton);
+control!(Slider, 100);
+control!(ProgressBar, 100);
+control!(Checkbox, 1);
+impl Checkbox {
+    pub fn checked(&self) -> bool {
+        self.value != 0
+    }
+    pub fn set_checked(&mut self, b: bool) {
+        self.value = u8::from(b);
+    }
+}
+
+/// Implemented by the generated typed fields or a document-local preview store.
+pub trait Fields {
+    fn value(&self, _name: &str) -> Option<u8> {
+        None
+    }
+    fn set_value(&mut self, _name: &str, _value: u8) {}
+
+    fn get(&self, name: &str) -> Option<&str>;
+    fn set(&mut self, name: &str, value: String) -> bool;
+}
+
+#[derive(Default)]
+pub struct Preview(BTreeMap<String, String>, BTreeMap<String, u8>);
+impl Preview {
+    pub fn from_plan(plan: &FormPlan) -> Self {
+        Self(
+            plan.children
+                .iter()
+                .filter_map(|n| Some((n.name.clone()?, n.text.clone())))
+                .collect(),
+            plan.children
+                .iter()
+                .filter_map(|n| Some((n.name.clone()?, n.value)))
+                .collect(),
+        )
+    }
+}
+impl Fields for Preview {
+    fn value(&self, name: &str) -> Option<u8> {
+        self.1.get(name).copied()
+    }
+    fn set_value(&mut self, name: &str, v: u8) {
+        if let Some(x) = self.1.get_mut(name) {
+            *x = v;
+        }
+    }
+
+    fn get(&self, name: &str) -> Option<&str> {
+        self.0.get(name).map(String::as_str)
+    }
+    fn set(&mut self, name: &str, value: String) -> bool {
+        if let Some(t) = self.0.get_mut(name) {
+            *t = value;
+            true
+        } else {
+            false
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ClickEvent {
+    pub sender: DeclKey,
+    pub frame: u64,
+    pub input: u64,
+    pub time: f64,
+    pub device: Device,
+    pub modifiers: Modifiers,
+    pub position: Option<[f32; 2]>,
+    pub button: Option<PointerButton>,
+}
+#[derive(Debug, Clone, Copy)]
+pub enum Device {
+    Keyboard,
+    Pointer,
+    Touch,
+    Unknown,
+}
+#[derive(Debug, Clone, Copy)]
+pub enum PointerButton {
+    Primary,
+    Secondary,
+    Middle,
+    Extra1,
+    Extra2,
+}
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Modifiers {
+    pub shift: bool,
+    pub ctrl: bool,
+    pub alt: bool,
+    pub command: bool,
+}
+/// One queue per live form. The slot owner drops it when the form closes.
+#[derive(Default)]
+pub struct Pending {
+    values: BTreeMap<DeclKey, u8>,
+    edits: BTreeMap<DeclKey, String>,
+    seen: HashSet<(u64, u64, DeclKey)>,
+    clicks: Vec<ClickEvent>,
+}
+impl Pending {
+    pub fn change(&mut self, key: DeclKey, v: u8) {
+        self.values.insert(key, v);
+    }
+    pub fn edit(&mut self, key: DeclKey, text: String) {
+        self.edits.insert(key, text);
+    }
+    pub fn click(&mut self, frame: u64, input: u64, key: DeclKey) {
+        self.activate(ClickEvent {
+            sender: key,
+            frame,
+            input,
+            time: 0.,
+            device: Device::Unknown,
+            modifiers: Default::default(),
+            position: None,
+            button: None,
+        });
+    }
+    pub fn activate(&mut self, event: ClickEvent) {
+        if self
+            .seen
+            .insert((event.frame, event.input, event.sender.clone()))
+        {
+            self.clicks.push(event);
+        }
+    }
+    pub fn is_empty(&self) -> bool {
+        self.values.is_empty() && self.edits.is_empty() && self.clicks.is_empty()
+    }
+    /// Last text per key wins. Only dispatch after all drawing borrows have ended.
+    pub fn commit(
+        self,
+        plan: &FormPlan,
+        fields: &mut dyn Fields,
+        anonymous: &mut Anonymous,
+    ) -> Vec<String> {
+        self.dispatch(plan, fields, anonymous)
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect()
+    }
+    pub fn dispatch(
+        self,
+        plan: &FormPlan,
+        fields: &mut dyn Fields,
+        anonymous: &mut Anonymous,
+    ) -> Vec<(String, ClickEvent)> {
+        for (index, n) in plan.children.iter().enumerate() {
+            if matches!(
+                n.kind,
+                Kind::Checkbox | Kind::Slider | Kind::ComboBox | Kind::RadioButton
+            ) && let Some(key) = plan.key(index)
+                && let Some(v) = self.values.get(&key)
+            {
+                let v = (*v).min(if n.kind == Kind::Checkbox { 1 } else { 100 });
+                if let Some(name) = &n.name {
+                    fields.set_value(name, v);
+                } else {
+                    anonymous.1.insert(key, v);
+                }
+            }
+            if n.kind == Kind::TextBox
+                && let Some(key) = plan.key(index)
+                && let Some(text) = self.edits.get(&key)
+            {
+                if let Some(name) = &n.name {
+                    fields.set(name, text.clone());
+                } else {
+                    anonymous.0.insert(key, text.clone());
+                }
+            }
+        }
+        self.clicks
+            .into_iter()
+            .filter_map(|event| {
+                let key = &event.sender;
+                let (_, n) =
+                    plan.children.iter().enumerate().find(|(i, n)| {
+                        n.kind == Kind::Button && plan.key(*i).as_ref() == Some(key)
+                    })?;
+                Some((n.handler.clone()?, event))
+            })
+            .collect()
+    }
+}
+
+#[derive(Default)]
+pub struct Anonymous(BTreeMap<DeclKey, String>, BTreeMap<DeclKey, u8>);
+impl Anonymous {
+    pub fn value(&self, k: &DeclKey) -> Option<u8> {
+        self.1.get(k).copied()
+    }
+    pub fn get(&self, key: &DeclKey) -> Option<&str> {
+        self.0.get(key).map(String::as_str)
+    }
+}

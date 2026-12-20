@@ -1,0 +1,59 @@
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+   Compiling rui-egui v0.1.0-dev (<repo>/crates/rui-egui)
+   Compiling rui-greeting v0.1.0-dev (<repo>/examples/greeting)
+    Finished `release` profile [optimized] target(s) in 2.84s
+   Compiling rui-compiler v0.1.0-dev (<repo>/crates/rui-compiler)
+   Compiling rui-greeting v0.1.0-dev (<repo>/examples/greeting)
+    Finished `release` profile [optimized] target(s) in 1.55s
+     Running unittests src/lib.rs (target/aarch64-unknown-linux-gnu/release/build/rui-compiler/84cd558c38a8dd60/out/rui_compiler-84cd558c38a8dd60)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/compiler.rs (target/aarch64-unknown-linux-gnu/release/build/rui-compiler/e23f4a38540c1d4f/out/compiler-e23f4a38540c1d4f)
+
+running 6 tests
+test reject_too_deep_without_recursing ... ok
+test roundtrip ... ok
+test truncation_never_crashes ... ok
+test rejects_before_rust_generation ... ok
+test expanded_comments_and_precise_patches ... ok
+test moving_keeps_inline_comment ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running unittests src/main.rs (target/aarch64-unknown-linux-gnu/release/build/rui-greeting/5277bd09933c3881/out/rui_greeting-5277bd09933c3881)
+
+running 3 tests
+test tests::two_passes_two_inputs_two_forms ... ok
+test preview_matches_generated_plan ... ok
+test tests::actual_input_reaches_rust_once ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.33s
+
+     Running unittests src/lib.rs (target/aarch64-unknown-linux-gnu/release/build/rui-runtime/e61d9891e7561215/out/rui_runtime-e61d9891e7561215)
+
+running 2 tests
+test ownership::tests::deleted_exhausted_and_cross_owner_ids_fail ... ok
+test ownership::tests::out_of_order_cancelled_replayed_and_late_results ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+   Doc-tests rui_compiler
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests rui_runtime
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `release` profile [optimized] target(s) in 0.13s
+     Running `qemu-aarch64 -L <tools>/cross/usr/aarch64-linux-gnu target/aarch64-unknown-linux-gnu/release/rui-greeting --smoke`
+OK · aarch64 · Приветствие · элементов 4 · egui без окна

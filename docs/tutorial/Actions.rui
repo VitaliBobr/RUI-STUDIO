@@ -1,0 +1,12 @@
+Window Actions "События кнопок" {
+    Column padding=16 gap=10 {
+        Label "Выберите действие"
+        Row gap=8 {
+            Button accept "Принять" width=fill -> choose(event)
+            Button cancel "Отменить" width=fill -> choose(event)
+        }
+        CheckBox details "Показывать источник" checked=true
+        Label status "Ожидаю нажатия"
+        Button reset "Сбросить" -> clear
+    }
+}

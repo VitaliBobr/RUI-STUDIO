@@ -1,0 +1,8 @@
+   Compiling rui-app v0.1.0-dev (<tools>/d3c/arm/Greeting.rui-build/1797794193049-197-0)
+    Finished `release` profile [optimized] target(s) in 0.48s
+     Running unittests src/main.rs (<tools>/d3c/arm/Greeting.rui-build/target/aarch64-unknown-linux-gnu/release/build/rui-app/6a70036e5442dd93/out/rui_app-6a70036e5442dd93)
+
+running 1 test
+test greeting::choose_and_apply ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s

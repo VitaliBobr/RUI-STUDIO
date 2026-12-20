@@ -1,0 +1,136 @@
+RUI revision 2afb6a6450dd7859dbeac1210716d8e5339e43bb
+rustc 1.100.1 (20ddd0171 2026-11-25)
+binary: rustc
+commit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf
+commit-date: 2026-11-25
+host: x86_64-unknown-linux-gnu
+release: 1.100.1
+LLVM version: 23.1.5
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+    Finished `release` profile [optimized] target(s) in 0.11s
+   Compiling rui-greeting v0.1.0-dev (<repo>/examples/greeting)
+    Finished `release` profile [optimized] target(s) in 0.97s
+    Finished `release` profile [optimized] target(s) in 0.12s
+     Running `target/release/rui-greeting --smoke`
+OK · x86_64 · Приветствие · элементов 4 · egui без окна
+    Finished `release` profile [optimized] target(s) in 0.17s
+    Finished `release` profile [optimized] target(s) in 0.05s
+     Running `target/release/rui-cli check examples/greeting/src/greeting/view.rui`
+OK · Greeting · элементов 4
+   Compiling rui-greeting v0.1.0-dev (<repo>/examples/greeting)
+    Finished `release` profile [optimized] target(s) in 0.68s
+     Running unittests src/lib.rs (target/release/build/rui-build/c166d3162db40241/out/rui_build-c166d3162db40241)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (target/release/build/rui-cli/6f0d6708ebfbb923/out/rui_cli-6f0d6708ebfbb923)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/release/build/rui-compiler/d30e78bc5cbdd6ff/out/rui_compiler-d30e78bc5cbdd6ff)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/compiler.rs (target/release/build/rui-compiler/4eed35df9eb59aea/out/compiler-4eed35df9eb59aea)
+
+running 3 tests
+test rejects_before_rust_generation ... ok
+test roundtrip ... ok
+test truncation_never_crashes ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/release/build/rui-egui/4c3437ed01081f26/out/rui_egui-4c3437ed01081f26)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (target/release/build/rui-empty/c21061f4183a5d4a/out/rui_empty-c21061f4183a5d4a)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (target/release/build/rui-greeting/61299a33f21d19a5/out/rui_greeting-61299a33f21d19a5)
+
+running 3 tests
+test tests::two_passes_two_inputs_two_forms ... ok
+test tests::actual_input_reaches_rust_once ... ok
+test preview_matches_generated_plan ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/release/build/rui-model/f35bbeb5d33d233c/out/rui_model-f35bbeb5d33d233c)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/release/build/rui-runtime/5da50573f445fa67/out/rui_runtime-5da50573f445fa67)
+
+running 2 tests
+test ownership::tests::deleted_exhausted_and_cross_owner_ids_fail ... ok
+test ownership::tests::out_of_order_cancelled_replayed_and_late_results ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (target/release/build/rui-studio/bf009f41ca2c9585/out/rui_studio-bf009f41ca2c9585)
+
+running 2 tests
+test tests::screenshot ... ignored, requires a wgpu adapter
+test tests::designer_interaction ... ok
+
+test result: ok. 1 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running unittests src/lib.rs (target/release/build/studio-core/8cce87b850867842/out/studio_core-8cce87b850867842)
+
+running 1 test
+test tests::edit_undo_save_conflict ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+   Doc-tests rui_build
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests rui_compiler
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests rui_egui
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests rui_model
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests rui_runtime
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests studio_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Checking rui-greeting v0.1.0-dev (<repo>/examples/greeting)
+    Finished `release` profile [optimized] target(s) in 0.65s

@@ -1,0 +1,21 @@
+Window Greeting {
+    title: "Приветствие"
+
+    Column {
+        padding: 16
+        gap: 8
+
+        Label {
+            text: "Как вас зовут?"
+        }
+        TextBox username {
+            placeholder: "Имя"
+            width: fill
+        }
+        Button greet {
+            text: "Поздороваться"
+            on_click: greet_click
+        }
+        Label result {}
+    }
+}

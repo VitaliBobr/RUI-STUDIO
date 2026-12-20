@@ -1,0 +1,493 @@
+RUI revision archive
+rustc 1.100.1 (20ddd0171 2026-11-25)
+binary: rustc
+commit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf
+commit-date: 2026-11-25
+host: x86_64-unknown-linux-gnu
+release: 1.100.1
+LLVM version: 23.1.5
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+   Compiling proc-macro2 v1.0.107
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling cfg-if v1.0.5
+   Compiling bitflags v2.13.2
+   Compiling once_cell v1.21.4
+   Compiling smallvec v1.16.7
+   Compiling log v0.4.35
+   Compiling libloading v0.8.9
+   Compiling pkg-config v0.3.34
+   Compiling autocfg v1.5.2
+   Compiling libm v0.2.16
+   Compiling libc v0.2.192
+   Compiling num-traits v0.2.19
+   Compiling foldhash v0.2.0
+   Compiling syn v3.0.10
+   Compiling syn v2.0.119
+   Compiling cfg_aliases v0.2.2
+   Compiling wayland-sys v0.31.11
+   Compiling dlib v0.5.3
+   Compiling rustix v1.1.6
+   Compiling linux-raw-sys v0.12.1
+   Compiling thiserror v2.0.21
+   Compiling find-msvc-tools v0.1.18
+   Compiling shlex v2.0.1
+   Compiling zerocopy v0.8.66
+   Compiling arrayvec v0.7.9
+   Compiling cc v1.15.0
+   Compiling zerocopy-derive v0.8.66
+   Compiling hashbrown v0.17.2
+   Compiling wayland-backend v0.3.17
+   Compiling bytemuck_derive v1.12.1
+   Compiling thiserror-impl v2.0.21
+   Compiling bytemuck v1.25.2
+   Compiling scoped-tls v1.0.1
+   Compiling equivalent v1.0.3
+   Compiling downcast-rs v1.2.1
+   Compiling memchr v2.8.4
+   Compiling synstructure v0.14.0
+   Compiling quick-xml v0.41.0
+   Compiling parking_lot_core v0.9.12
+   Compiling wayland-client v0.31.15
+   Compiling scopeguard v1.2.0
+   Compiling lock_api v0.4.14
+   Compiling zerofrom-derive v0.1.8
+   Compiling wayland-scanner v0.31.11
+   Compiling indexmap v2.15.0
+   Compiling raw-window-handle v0.6.2
+   Compiling rustc-hash v1.1.0
+   Compiling naga-types v30.0.2
+   Compiling zerofrom v0.1.8
+   Compiling parking_lot v0.12.5
+   Compiling yoke-derive v0.8.4
+   Compiling polycool v0.4.0
+   Compiling naga v30.0.2
+   Compiling version_check v0.9.5
+   Compiling ash v0.38.0+1.3.281
+   Compiling bit-vec v0.9.1
+   Compiling rustix v0.38.44
+   Compiling stable_deref_trait v1.2.1
+   Compiling thiserror v1.0.69
+   Compiling getrandom v0.4.4
+   Compiling unicode-width v0.2.3
+   Compiling profiling v1.0.18
+   Compiling yoke v0.8.4
+   Compiling codespan-reporting v0.13.1
+   Compiling bit-set v0.10.0
+   Compiling ahash v0.8.17
+   Compiling kurbo v0.13.2
+   Compiling half v2.7.1
+   Compiling color v0.3.3
+   Compiling font-types v0.12.7
+   Compiling thiserror-impl v1.0.69
+   Compiling euclid v0.22.14
+   Compiling spirv v0.4.0+sdk-1.4.341.0
+   Compiling static_assertions v1.1.0
+   Compiling khronos-egl v6.0.0
+   Compiling linebender_resource_handle v0.1.1
+   Compiling linux-raw-sys v0.4.15
+   Compiling allocator-api2 v0.2.22
+   Compiling hashbrown v0.16.1
+   Compiling peniko v0.6.1
+   Compiling wgpu-types v30.0.2
+   Compiling guillotiere v0.7.0
+   Compiling read-fonts v0.46.0
+   Compiling wayland-protocols v0.32.13
+   Compiling polling v3.12.0
+   Compiling fearless_simd_macros v0.1.0
+   Compiling wgpu-hal v30.0.2
+   Compiling presser v0.3.1
+   Compiling unicode-general-category v1.1.0
+   Compiling fearless_simd v1.3.0
+   Compiling slab v0.4.12
+   Compiling simd-adler32 v0.3.10
+   Compiling calloop v0.13.0
+   Compiling gpu-allocator v0.28.0
+   Compiling wgpu-naga-bridge v30.0.2
+   Compiling emath v0.38.1
+   Compiling ordered-float v5.5.1
+   Compiling x11-dl v2.21.0
+   Compiling xcursor v0.3.12
+   Compiling smithay-client-toolkit v0.19.2
+   Compiling vello_common v0.4.0
+   Compiling adler2 v2.0.1
+   Compiling glow v0.17.0
+   Compiling cursor-icon v1.2.0
+   Compiling renderdoc-sys v1.1.0
+   Compiling xkeysym v0.2.1
+   Compiling crc32fast v1.5.6
+   Compiling wayland-csd-frame v0.3.0
+   Compiling vello_cpu v0.4.0
+   Compiling wayland-cursor v0.31.14
+   Compiling ecolor v0.38.1
+   Compiling calloop-wayland-source v0.3.0
+   Compiling skrifa v0.49.0
+   Compiling harfrust v0.15.0
+   Compiling wayland-protocols-wlr v0.3.12
+   Compiling gethostname v1.1.0
+   Compiling memmap2 v0.9.12
+   Compiling wgpu-core v30.0.2
+   Compiling winit v0.30.13
+   Compiling either v1.19.0
+   Compiling tracing-core v0.1.37
+   Compiling self_cell v1.3.0
+   Compiling nohash-hasher v0.2.0
+   Compiling pin-project-lite v0.2.19
+   Compiling litrs v1.1.0
+   Compiling x11rb-protocol v0.13.2
+   Compiling as-raw-xcb-connection v1.0.1
+   Compiling unicode-segmentation v1.14.0
+   Compiling epaint_default_fonts v0.38.1
+   Compiling unicode-properties v0.1.5
+   Compiling uuid v1.29.3
+   Compiling accesskit v0.25.2
+   Compiling epaint v0.38.1
+   Compiling document-features v0.2.12
+   Compiling tracing v0.1.45
+   Compiling itertools v0.15.0
+   Compiling wgpu-core-deps-windows-linux-android v30.0.2
+   Compiling xkbcommon-dl v0.4.2
+   Compiling miniz_oxide v0.9.1
+   Compiling wayland-protocols-plasma v0.3.12
+   Compiling wgpu v30.0.2
+   Compiling x11rb v0.13.2
+   Compiling dpi v0.1.2
+   Compiling percent-encoding v2.3.2
+   Compiling smol_str v0.2.2
+   Compiling flate2 v1.1.11
+   Compiling egui v0.38.1
+   Compiling miniz_oxide v0.8.9
+   Compiling fdeflate v0.3.7
+   Compiling rustc-hash v2.1.5
+   Compiling web-time v1.1.0
+   Compiling pxfm v0.2.2
+   Compiling type-map v0.5.1
+   Compiling png v0.18.1
+   Compiling moxcms v0.8.2
+   Compiling byteorder-lite v0.1.0
+   Compiling image v0.25.10
+   Compiling egui-wgpu v0.38.1
+   Compiling egui-winit v0.38.1
+   Compiling pollster v1.0.3
+   Compiling eframe v0.38.1
+   Compiling rui-empty v0.1.0-dev (<repo>/examples/empty)
+    Finished `release` profile [optimized] target(s) in 2m 02s
+   Compiling rui-model v0.1.0-dev (<repo>/crates/rui-model)
+   Compiling rui-compiler v0.1.0-dev (<repo>/crates/rui-compiler)
+   Compiling rui-runtime v0.1.0-dev (<repo>/crates/rui-runtime)
+   Compiling rui-egui v0.1.0-dev (<repo>/crates/rui-egui)
+   Compiling rui-build v0.1.0-dev (<repo>/crates/rui-build)
+   Compiling rui-greeting v0.1.0-dev (<repo>/examples/greeting)
+    Finished `release` profile [optimized] target(s) in 2.21s
+    Finished `release` profile [optimized] target(s) in 0.14s
+     Running `target/release/rui-greeting --smoke`
+OK · x86_64 · Приветствие · элементов 4 · egui без окна
+   Compiling rui-compiler v0.1.0-dev (<repo>/crates/rui-compiler)
+   Compiling studio-core v0.1.0-dev (<repo>/crates/studio-core)
+   Compiling rui-build v0.1.0-dev (<repo>/crates/rui-build)
+   Compiling rui-cli v0.1.0-dev (<repo>/apps/rui-cli)
+   Compiling rui-studio v0.1.0-dev (<repo>/apps/rui-studio)
+    Finished `release` profile [optimized] target(s) in 2.08s
+    Finished `release` profile [optimized] target(s) in 0.06s
+     Running `target/release/rui-cli check examples/greeting/src/greeting/view.rui`
+OK · Greeting · элементов 4
+   Compiling serde_core v1.0.230
+   Compiling serde v1.0.230
+   Compiling winnow v1.0.5
+   Compiling accesskit_consumer v0.39.3
+   Compiling serde_derive v1.0.230
+   Compiling toml_parser v1.1.7+spec-1.1.0
+   Compiling kittest v0.5.0
+   Compiling rui-greeting v0.1.0-dev (<repo>/examples/greeting)
+   Compiling toml_datetime v1.1.3+spec-1.1.0
+   Compiling serde_spanned v1.1.3
+   Compiling toml v1.2.3+spec-1.1.0
+   Compiling rui-cli v0.1.0-dev (<repo>/apps/rui-cli)
+   Compiling rui-empty v0.1.0-dev (<repo>/examples/empty)
+   Compiling rui-egui v0.1.0-dev (<repo>/crates/rui-egui)
+   Compiling studio-core v0.1.0-dev (<repo>/crates/studio-core)
+   Compiling rui-compiler v0.1.0-dev (<repo>/crates/rui-compiler)
+   Compiling rui-build v0.1.0-dev (<repo>/crates/rui-build)
+   Compiling egui_kittest v0.38.1
+   Compiling rui-runtime v0.1.0-dev (<repo>/crates/rui-runtime)
+   Compiling rui-model v0.1.0-dev (<repo>/crates/rui-model)
+   Compiling rui-studio v0.1.0-dev (<repo>/apps/rui-studio)
+    Finished `release` profile [optimized] target(s) in 9.11s
+     Running unittests src/lib.rs (target/release/build/rui-build/c166d3162db40241/out/rui_build-c166d3162db40241)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (target/release/build/rui-cli/6f0d6708ebfbb923/out/rui_cli-6f0d6708ebfbb923)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/release/build/rui-compiler/d30e78bc5cbdd6ff/out/rui_compiler-d30e78bc5cbdd6ff)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/compiler.rs (target/release/build/rui-compiler/4eed35df9eb59aea/out/compiler-4eed35df9eb59aea)
+
+running 3 tests
+test roundtrip ... ok
+test rejects_before_rust_generation ... ok
+test truncation_never_crashes ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/release/build/rui-egui/4c3437ed01081f26/out/rui_egui-4c3437ed01081f26)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (target/release/build/rui-empty/c21061f4183a5d4a/out/rui_empty-c21061f4183a5d4a)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (target/release/build/rui-greeting/61299a33f21d19a5/out/rui_greeting-61299a33f21d19a5)
+
+running 3 tests
+test tests::two_passes_two_inputs_two_forms ... ok
+test tests::actual_input_reaches_rust_once ... ok
+test preview_matches_generated_plan ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/release/build/rui-model/f35bbeb5d33d233c/out/rui_model-f35bbeb5d33d233c)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/release/build/rui-runtime/5da50573f445fa67/out/rui_runtime-5da50573f445fa67)
+
+running 2 tests
+test ownership::tests::deleted_exhausted_and_cross_owner_ids_fail ... ok
+test ownership::tests::out_of_order_cancelled_replayed_and_late_results ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (target/release/build/rui-studio/bf009f41ca2c9585/out/rui_studio-bf009f41ca2c9585)
+
+running 2 tests
+test tests::screenshot ... ignored, requires a wgpu adapter
+test tests::designer_interaction ... ok
+
+test result: ok. 1 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running unittests src/lib.rs (target/release/build/studio-core/8cce87b850867842/out/studio_core-8cce87b850867842)
+
+running 1 test
+test tests::edit_undo_save_conflict ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests rui_build
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests rui_compiler
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests rui_egui
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests rui_model
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests rui_runtime
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests studio_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Checking cfg-if v1.0.5
+    Checking bitflags v2.13.2
+    Checking once_cell v1.21.4
+    Checking smallvec v1.16.7
+    Checking log v0.4.35
+    Checking bytemuck v1.25.2
+    Checking foldhash v0.2.0
+    Checking libloading v0.8.9
+    Checking libm v0.2.16
+    Checking libc v0.2.192
+    Checking dlib v0.5.3
+    Checking hashbrown v0.17.2
+    Checking thiserror v2.0.21
+    Checking linux-raw-sys v0.12.1
+    Checking arrayvec v0.7.9
+    Checking wayland-sys v0.31.11
+    Checking zerocopy v0.8.66
+    Checking num-traits v0.2.19
+    Checking scoped-tls v1.0.1
+    Checking downcast-rs v1.2.1
+    Checking equivalent v1.0.3
+    Checking scopeguard v1.2.0
+    Checking lock_api v0.4.14
+    Checking parking_lot_core v0.9.12
+    Checking zerofrom v0.1.8
+    Checking rustix v1.1.6
+    Checking parking_lot v0.12.5
+    Checking polycool v0.4.0
+    Checking profiling v1.0.18
+    Checking stable_deref_trait v1.2.1
+    Checking kurbo v0.13.2
+    Checking yoke v0.8.4
+    Checking euclid v0.22.14
+    Checking indexmap v2.15.0
+    Checking color v0.3.3
+    Checking font-types v0.12.7
+    Checking rustc-hash v1.1.0
+    Checking raw-window-handle v0.6.2
+    Checking rui-model v0.1.0-dev (<repo>/crates/rui-model)
+    Checking linebender_resource_handle v0.1.1
+    Checking read-fonts v0.46.0
+    Checking peniko v0.6.1
+    Checking naga-types v30.0.2
+    Checking guillotiere v0.7.0
+    Checking getrandom v0.4.4
+    Checking unicode-width v0.2.3
+    Checking bit-vec v0.9.1
+    Checking uuid v1.29.3
+    Checking fearless_simd v1.3.0
+    Checking ahash v0.8.17
+    Checking half v2.7.1
+    Checking accesskit v0.25.2
+    Checking wayland-backend v0.3.17
+    Checking bit-set v0.10.0
+    Checking codespan-reporting v0.13.1
+    Checking emath v0.38.1
+    Checking wayland-client v0.31.15
+    Checking spirv v0.4.0+sdk-1.4.341.0
+    Checking static_assertions v1.1.0
+    Checking linux-raw-sys v0.4.15
+    Checking unicode-ident v1.0.27
+    Checking allocator-api2 v0.2.22
+    Checking hashbrown v0.16.1
+    Checking rustix v0.38.44
+    Checking naga v30.0.2
+    Checking wayland-protocols v0.32.13
+    Checking vello_common v0.4.0
+    Checking vello_cpu v0.4.0
+    Checking wgpu-types v30.0.2
+    Checking skrifa v0.49.0
+    Checking harfrust v0.15.0
+    Checking thiserror v1.0.69
+    Checking ecolor v0.38.1
+    Checking ash v0.38.0+1.3.281
+    Checking unicode-general-category v1.1.0
+    Checking polling v3.12.0
+    Checking nohash-hasher v0.2.0
+    Checking self_cell v1.3.0
+    Checking unicode-properties v0.1.5
+    Checking presser v0.3.1
+    Checking slab v0.4.12
+    Checking epaint_default_fonts v0.38.1
+    Checking unicode-segmentation v1.14.0
+    Checking simd-adler32 v0.3.10
+    Checking either v1.19.0
+    Checking itertools v0.15.0
+    Checking calloop v0.13.0
+    Checking wgpu-naga-bridge v30.0.2
+    Checking khronos-egl v6.0.0
+    Checking ordered-float v5.5.1
+    Checking adler2 v2.0.1
+    Checking cursor-icon v1.2.0
+    Checking epaint v0.38.1
+    Checking glow v0.17.0
+    Checking renderdoc-sys v1.1.0
+    Checking xcursor v0.3.12
+    Checking xkeysym v0.2.1
+    Checking wayland-cursor v0.31.14
+    Checking wayland-csd-frame v0.3.0
+    Checking calloop-wayland-source v0.3.0
+    Checking wayland-protocols-wlr v0.3.12
+    Checking egui v0.38.1
+    Checking gethostname v1.1.0
+    Checking memmap2 v0.9.12
+    Checking x11rb-protocol v0.13.2
+    Checking as-raw-xcb-connection v1.0.1
+    Checking pin-project-lite v0.2.19
+    Checking tracing-core v0.1.37
+    Checking tracing v0.1.45
+    Checking smithay-client-toolkit v0.19.2
+    Checking x11-dl v2.21.0
+    Checking crc32fast v1.5.6
+    Checking xkbcommon-dl v0.4.2
+    Checking miniz_oxide v0.9.1
+    Checking wayland-protocols-plasma v0.3.12
+    Checking smol_str v0.2.2
+    Checking dpi v0.1.2
+    Checking percent-encoding v2.3.2
+    Checking flate2 v1.1.11
+    Checking miniz_oxide v0.8.9
+    Checking fdeflate v0.3.7
+    Checking pxfm v0.2.2
+    Checking rustc-hash v2.1.5
+    Checking web-time v1.1.0
+    Checking type-map v0.5.1
+    Checking png v0.18.1
+    Checking gpu-allocator v0.28.0
+    Checking wgpu-hal v30.0.2
+    Checking moxcms v0.8.2
+    Checking rui-compiler v0.1.0-dev (<repo>/crates/rui-compiler)
+    Checking byteorder-lite v0.1.0
+    Checking pollster v1.0.3
+    Checking serde_core v1.0.230
+    Checking rui-runtime v0.1.0-dev (<repo>/crates/rui-runtime)
+   Compiling rui-build v0.1.0-dev (<repo>/crates/rui-build)
+    Checking rui-egui v0.1.0-dev (<repo>/crates/rui-egui)
+    Checking winnow v1.0.5
+    Checking toml_parser v1.1.7+spec-1.1.0
+   Compiling rui-greeting v0.1.0-dev (<repo>/examples/greeting)
+    Checking image v0.25.10
+    Checking toml_datetime v1.1.3+spec-1.1.0
+    Checking serde_spanned v1.1.3
+    Checking accesskit_consumer v0.39.3
+    Checking wgpu-core-deps-windows-linux-android v30.0.2
+    Checking wgpu-core v30.0.2
+    Checking serde v1.0.230
+    Checking x11rb v0.13.2
+    Checking kittest v0.5.0
+    Checking toml v1.2.3+spec-1.1.0
+    Checking studio-core v0.1.0-dev (<repo>/crates/studio-core)
+    Checking rui-cli v0.1.0-dev (<repo>/apps/rui-cli)
+    Checking winit v0.30.13
+    Checking egui-winit v0.38.1
+    Checking wgpu v30.0.2
+    Checking egui-wgpu v0.38.1
+    Checking eframe v0.38.1
+    Checking egui_kittest v0.38.1
+    Checking rui-empty v0.1.0-dev (<repo>/examples/empty)
+    Checking rui-studio v0.1.0-dev (<repo>/apps/rui-studio)
+    Finished `release` profile [optimized] target(s) in 32.80s
+
+rui-empty SHA256 (both builds) eb39f58b06bcea75ccdb3d6c7d3fb8e99e51186d46f944c707b185f353dc8e55
+rui-studio SHA256 (both builds) 25a6936d3a52d59bcf82ba701838b9323d4e5966bc70279555db6af835a5467d
+rui-greeting SHA256 (both builds) c5b4e89f13249a940fb17070ed0f6b5f4c7d27200e23fbb2c1c25d583b9ae15e
+rui-cli SHA256 (both builds) 9e73fc150a84e31a603b660f0161e1a7d0aaf53d4721c1547dc598a19701f656

@@ -1,0 +1,36 @@
+target/release/rui-empty 14052712 eb39f58b06bcea75ccdb3d6c7d3fb8e99e51186d46f944c707b185f353dc8e55
+ELF 64-bit LSB pie executable, x86-64, version 1 (SYSV), dynamically linked, interpreter /lib64/ld-linux-x86-64.so.2, for GNU/Linux 3.2.0, BuildID[sha1]=17a4d389006ce5b54b89f5529a3ce7756b92d332, stripped
+ELF: libgcc_s.so.1, libm.so.6, libc.so.6, ld-linux-x86-64.so.2
+GLIBC max 2.35
+
+target/release/rui-greeting 14791880 1abfee6a629c67ae8c38b9fe651b7006f926bd1ce01df599f1d635575ec93d9e
+ELF 64-bit LSB pie executable, x86-64, version 1 (SYSV), dynamically linked, interpreter /lib64/ld-linux-x86-64.so.2, for GNU/Linux 3.2.0, BuildID[sha1]=de2bea9392996698655b961f6b3e904d40c29107, stripped
+ELF: libgcc_s.so.1, libm.so.6, libc.so.6, ld-linux-x86-64.so.2
+GLIBC max 2.35
+
+target/release/rui-studio 18412080 b34478fc919f77464727f4a7ffc42656768f9329add3432e3e88ece0712e1537
+ELF 64-bit LSB pie executable, x86-64, version 1 (SYSV), dynamically linked, interpreter /lib64/ld-linux-x86-64.so.2, for GNU/Linux 3.2.0, BuildID[sha1]=3bf64625b562d04eeb1ed77a861954e1af8dd07d, stripped
+ELF: libgcc_s.so.1, libm.so.6, libc.so.6, ld-linux-x86-64.so.2
+GLIBC max 2.39
+
+target/release/rui-cli 421224 d121b190ded810d637a5d08073aa4e580cd6c0dfbbfc42e08f80c496d9ffa316
+ELF 64-bit LSB pie executable, x86-64, version 1 (SYSV), dynamically linked, interpreter /lib64/ld-linux-x86-64.so.2, for GNU/Linux 3.2.0, BuildID[sha1]=09f8f1b160fb1998b5ac07576806a83ab03d6581, stripped
+ELF: libgcc_s.so.1, libc.so.6, ld-linux-x86-64.so.2
+GLIBC max 2.34
+
+../.rui-tools/d3c/rui-signal 13166208 089b1392c34d0e2813bea854c9b0c20a09b5d778f766f0591a0bb11b1b743028
+ELF 64-bit LSB pie executable, ARM aarch64, version 1 (SYSV), dynamically linked, interpreter /lib/ld-linux-aarch64.so.1, for GNU/Linux 3.7.0, BuildID[sha1]=dc275c55ad81ab394b8fae3c517c1ddff73c0cb1, stripped
+ELF: libgcc_s.so.1, libm.so.6, libc.so.6
+GLIBC max 2.35
+
+target/win/x86_64-pc-windows-gnu/release/rui-greeting.exe 20520960 538dc97c4bc222dce378541a49944c5f400d638d027cdb49029db31af08a0e6f
+PE32+ executable for MS Windows 5.02 (console), x86-64 (stripped to external PDB), 9 sections
+DLL: api-ms-win-core-synch-l1-2-0.dll, dwmapi.dll, imm32.dll, ntdll.dll, ole32.dll, userenv.dll, uxtheme.dll, ws2_32.dll, bcryptprimitives.dll, KERNEL32.dll, msvcrt.dll, ntdll.dll, SHELL32.dll, USER32.dll, kernel32.dll, combase.dll, kernel32.dll, rpcrt4.dll, api-ms-win-core-winrt-error-l1-1-0.dll, oleaut32.dll, kernel32.dll, oleaut32.dll, api-ms-win-core-path-l1-1-0.dll, dwmapi.dll, gdi32.dll, kernel32.dll, shell32.dll, user32.dll, advapi32.dll, api-ms-win-core-synch-l1-2-0.dll, dxgi.dll, gdi32.dll, kernel32.dll, opengl32.dll, setupapi.dll, user32.dll
+
+target/win/x86_64-pc-windows-gnu/release/rui-studio.exe 23188480 8a5febb5a03cd3424fea484d818c8b9d6e845312f4276c68ce30760bc97e599b
+PE32+ executable for MS Windows 5.02 (console), x86-64 (stripped to external PDB), 9 sections
+DLL: api-ms-win-core-synch-l1-2-0.dll, dwmapi.dll, imm32.dll, ntdll.dll, ole32.dll, userenv.dll, uxtheme.dll, ws2_32.dll, bcryptprimitives.dll, KERNEL32.dll, msvcrt.dll, ntdll.dll, SHELL32.dll, USER32.dll, kernel32.dll, combase.dll, kernel32.dll, rpcrt4.dll, api-ms-win-core-winrt-error-l1-1-0.dll, oleaut32.dll, kernel32.dll, oleaut32.dll, api-ms-win-core-path-l1-1-0.dll, dwmapi.dll, gdi32.dll, kernel32.dll, shell32.dll, user32.dll, advapi32.dll, api-ms-win-core-synch-l1-2-0.dll, dxgi.dll, gdi32.dll, kernel32.dll, opengl32.dll, setupapi.dll, user32.dll
+
+target/win/x86_64-pc-windows-gnu/release/rui-cli.exe 1023488 432ccebf1b8fe2034ca4138336ce3c38baa7d9891d30fd9b84a62722824766b7
+PE32+ executable for MS Windows 5.02 (console), x86-64 (stripped to external PDB), 9 sections
+DLL: bcryptprimitives.dll, KERNEL32.dll, msvcrt.dll, ntdll.dll, api-ms-win-core-synch-l1-2-0.dll, USERENV.dll, WS2_32.dll

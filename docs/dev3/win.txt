@@ -1,0 +1,12 @@
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+   Compiling rui-compiler v0.1.0-dev (<repo>/crates/rui-compiler)
+   Compiling rui-runtime v0.1.0-dev (<repo>/crates/rui-runtime)
+   Compiling rui-egui v0.1.0-dev (<repo>/crates/rui-egui)
+   Compiling rui-build v0.1.0-dev (<repo>/crates/rui-build)
+   Compiling rui-greeting v0.1.0-dev (<repo>/examples/greeting)
+   Compiling studio-core v0.1.0-dev (<repo>/crates/studio-core)
+   Compiling rui-cli v0.1.0-dev (<repo>/apps/rui-cli)
+   Compiling rui-studio v0.1.0-dev (<repo>/apps/rui-studio)
+    Finished `release` profile [optimized] target(s) in 5.13s

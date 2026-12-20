@@ -1,0 +1,10 @@
+Window Help "Справка" {
+    // Адрес остаётся частью текста
+    Column {
+        Label "Пример // комментарий внутри строки"
+        Row gap=8 {
+            TextBox query width=fill
+            Button "Поиск" -> search
+        }
+    }
+}

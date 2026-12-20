@@ -1,0 +1,2 @@
+Window Demo { Button a { size: 20, 40
+width: 33 } }

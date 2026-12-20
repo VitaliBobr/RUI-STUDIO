@@ -1,0 +1,7 @@
+Window Second "Вторая форма" {
+    Column padding=16 gap=8 {
+        TextBox username placeholder="Имя" width=fill
+        Button greet "Сбросить" -> clear_click
+        Label result
+    }
+}

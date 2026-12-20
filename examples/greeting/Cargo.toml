@@ -1,0 +1,20 @@
+[package]
+name = "rui-greeting"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+rui-model.workspace = true
+rui-runtime.workspace = true
+rui-egui.workspace = true
+egui.workspace = true
+eframe.workspace = true
+
+[build-dependencies]
+rui-build.workspace = true

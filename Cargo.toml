@@ -1,0 +1,39 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "apps/*", "examples/*"]
+default-members = ["apps/rui-studio"]
+
+[workspace.package]
+version = "0.1.0-dev"
+edition = "2024"
+rust-version = "1.100.1"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+rui-model = { path = "crates/rui-model" }
+rui-compiler = { path = "crates/rui-compiler" }
+rui-build = { path = "crates/rui-build" }
+rui-runtime = { path = "crates/rui-runtime" }
+rui-egui = { path = "crates/rui-egui" }
+studio-core = { path = "crates/studio-core" }
+egui = { version = "=0.38.1", default-features = false, features = ["default_fonts"] }
+eframe = { version = "=0.38.1", default-features = false, features = ["default_fonts", "wgpu", "x11", "wayland"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+unreachable = "deny"
+indexing_slicing = "deny"
+
+[profile.dev]
+debug = 0
+
+[profile.release]
+strip = "symbols"

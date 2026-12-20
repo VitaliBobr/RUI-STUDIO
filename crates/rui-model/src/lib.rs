@@ -1,0 +1,198 @@
+//! G0 model for the single-column subset of Form 0.1. No UI dependencies.
+pub const LANGUAGE: &str = "0.1";
+pub const MAX_NODES: usize = 256;
+pub const MAX_SOURCE: usize = 256 * 1024;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kind {
+    Label,
+    TextBox,
+    ComboBox,
+    RadioButton,
+    Image,
+    Button,
+    Checkbox,
+    Slider,
+    ProgressBar,
+}
+
+impl Kind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Label => "Label",
+            Self::TextBox => "TextBox",
+            Self::Checkbox => "Checkbox",
+            Self::Slider => "Slider",
+            Self::ProgressBar => "ProgressBar",
+            Self::ComboBox => "ComboBox",
+            Self::RadioButton => "RadioButton",
+            Self::Image => "Image",
+            Self::Button => "Button",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Node {
+    pub kind: Kind,
+    pub name: Option<String>,
+    pub text: String,
+    pub placeholder: String,
+    pub value: u8,
+    pub fill: bool,
+    pub handler: Option<String>,
+    pub typed: bool,
+}
+
+impl Node {
+    pub fn new(kind: Kind) -> Self {
+        Self {
+            kind,
+            name: None,
+            text: String::new(),
+            placeholder: String::new(),
+            value: 0,
+            fill: false,
+            handler: None,
+            typed: false,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Instance(std::sync::Arc<()>);
+// Structural equality of plans deliberately excludes the live instance.
+impl PartialEq for Instance {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+impl Eq for Instance {}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FormPlan {
+    pub instance: Instance,
+    pub name: String,
+    pub title: String,
+    pub padding: u8,
+    pub gap: u8,
+    pub children: Vec<Node>,
+    pub layout: Vec<Layout>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct DeclKey {
+    owner: Owner,
+    pub form: String,
+    pub local: String,
+}
+
+#[derive(Clone, Debug)]
+struct Owner(std::sync::Arc<()>);
+impl Owner {
+    fn address(&self) -> usize {
+        std::sync::Arc::as_ptr(&self.0) as usize
+    }
+}
+impl PartialEq for Owner {
+    fn eq(&self, other: &Self) -> bool {
+        self.address() == other.address()
+    }
+}
+impl Eq for Owner {}
+impl PartialOrd for Owner {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for Owner {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.address().cmp(&other.address())
+    }
+}
+impl std::hash::Hash for Owner {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.address().hash(state)
+    }
+}
+impl FormPlan {
+    pub fn key(&self, index: usize) -> Option<DeclKey> {
+        let n = self.children.get(index)?;
+        Some(DeclKey {
+            owner: Owner(self.instance.0.clone()),
+            form: self.name.clone(),
+            local: n
+                .name
+                .clone()
+                .unwrap_or_else(|| format!("Column/{index}/{}", n.kind.name())),
+        })
+    }
+}
+
+/// A slot consumes one control in document order. Grouping never changes field names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Layout {
+    Slot,
+    Group {
+        kind: Container,
+        gap: u8,
+        padding: u8,
+        items: Vec<Layout>,
+    },
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Container {
+    Row,
+    Column,
+    Grid(u8),
+    ScrollArea(u16),
+}
+impl Container {
+    pub fn tag(self) -> &'static str {
+        match self {
+            Self::Row => "Row",
+            Self::Column => "Column",
+            Self::Grid(_) => "Grid",
+            Self::ScrollArea(_) => "ScrollArea",
+        }
+    }
+    pub fn header(self) -> String {
+        match self {
+            Self::Grid(n) => format!("Grid columns={n}"),
+            Self::ScrollArea(h) => format!("ScrollArea height={h}"),
+            _ => self.tag().into(),
+        }
+    }
+}
+impl Layout {
+    pub fn count(&self) -> usize {
+        match self {
+            Self::Slot => 1,
+            Self::Group { items, .. } => items.iter().map(Self::count).sum(),
+        }
+    }
+    pub fn edit_slot(items: &mut Vec<Self>, mut index: usize, insert: bool) {
+        for pos in 0..items.len() {
+            let Some(item) = items.get_mut(pos) else {
+                return;
+            };
+            let size = item.count();
+            if index < size {
+                match item {
+                    Self::Slot => {
+                        if insert {
+                            items.insert(pos, Self::Slot);
+                        } else {
+                            items.remove(pos);
+                        }
+                    }
+                    Self::Group { items, .. } => Self::edit_slot(items, index, insert),
+                }
+                return;
+            }
+            index -= size;
+        }
+        if insert {
+            items.push(Self::Slot);
+        }
+    }
+}

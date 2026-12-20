@@ -1,0 +1,262 @@
+use super::*;
+use std::collections::BTreeSet;
+use studio_core::{Container, Destination, Node};
+
+#[derive(Clone, Copy)]
+pub enum Action {
+    Copy,
+    Paste,
+    Duplicate,
+    Delete,
+    Drop(Drag, Destination),
+    Settings(usize, u8, u8, Option<u16>),
+}
+#[derive(Default)]
+pub struct Tools {
+    pub selected: BTreeSet<usize>,
+    anchor: Option<usize>,
+    pub group: Option<usize>,
+    clip: Vec<Node>,
+    pub action: Option<Action>,
+}
+impl Tools {
+    pub fn clear(&mut self) {
+        self.selected.clear();
+        self.group = None;
+        self.anchor = None;
+    }
+    pub fn select(&mut self, i: usize, sel: &mut Option<usize>, m: egui::Modifiers) {
+        self.group = None;
+        if m.shift {
+            let start = self.anchor.or(*sel).unwrap_or(i);
+            self.selected = (start.min(i)..=start.max(i)).collect();
+        } else if m.command || m.ctrl {
+            if self.selected.is_empty()
+                && let Some(old) = *sel
+            {
+                self.selected.insert(old);
+            }
+            if !self.selected.insert(i) {
+                self.selected.remove(&i);
+            }
+            self.anchor = Some(i);
+        } else {
+            self.selected.clear();
+            self.selected.insert(i);
+            self.anchor = Some(i);
+        }
+        *sel = if self.selected.contains(&i) {
+            Some(i)
+        } else {
+            self.selected.last().copied()
+        };
+    }
+    pub fn menu(&mut self, ui: &mut Ui) {
+        for (s, a) in [
+            ("Копировать", Action::Copy),
+            ("Вставить", Action::Paste),
+            ("Дублировать", Action::Duplicate),
+            ("Удалить", Action::Delete),
+        ] {
+            if ui
+                .add_enabled(
+                    !matches!(a, Action::Paste) || !self.clip.is_empty(),
+                    egui::Button::new(s),
+                )
+                .clicked()
+            {
+                self.action = Some(a);
+                ui.close();
+            }
+        }
+    }
+    pub fn shortcuts(&mut self, ctx: &egui::Context) {
+        if ctx.memory(|m| m.focused().is_some()) {
+            return;
+        }
+        ctx.input_mut(|input| {
+            use egui::{Event, Key, Modifiers};
+            if input.consume_key(Modifiers::COMMAND, Key::D) {
+                self.action = Some(Action::Duplicate);
+            } else if input.consume_key(Modifiers::NONE, Key::Delete) {
+                self.action = Some(Action::Delete);
+            } else if input.consume_key(Modifiers::COMMAND, Key::C)
+                || input.events.contains(&Event::Copy)
+            {
+                self.action = Some(Action::Copy);
+            } else if input.consume_key(Modifiers::COMMAND, Key::V)
+                || input.events.iter().any(|e| matches!(e, Event::Paste(_)))
+            {
+                self.action = Some(Action::Paste);
+            }
+        });
+    }
+    pub fn header(
+        &mut self,
+        ui: &mut Ui,
+        sel: &mut Option<usize>,
+        drag: &mut Option<Drag>,
+        idx: usize,
+        label: &str,
+    ) {
+        let r = ui.selectable_label(self.group == Some(idx), text(label, 13., SUB));
+        if r.clicked() {
+            self.clear();
+            self.group = Some(idx);
+            *sel = None;
+        }
+        if let Some(op) = *drag
+            && r.contains_pointer()
+        {
+            ui.painter()
+                .rect_stroke(r.rect, 3, Stroke::new(2., BLUE), egui::StrokeKind::Inside);
+            if ui.input(|i| i.pointer.primary_released()) {
+                self.action = Some(Action::Drop(op, Destination::Inside(idx)));
+                *drag = None;
+            }
+        }
+        r.context_menu(|ui| {
+            if ui
+                .add_enabled(!self.clip.is_empty(), egui::Button::new("Вставить внутрь"))
+                .clicked()
+            {
+                self.clear();
+                self.group = Some(idx);
+                *sel = None;
+                self.action = Some(Action::Paste);
+                ui.close();
+            }
+        });
+    }
+    pub fn properties(&mut self, ui: &mut Ui, d: &Draft, index: usize) {
+        fn find(items: &[studio_core::Layout], count: &mut usize) -> Option<(Container, u8, u8)> {
+            for item in items {
+                if let studio_core::Layout::Group {
+                    kind,
+                    padding,
+                    gap,
+                    items,
+                } = item
+                {
+                    if *count == 0 {
+                        return Some((*kind, *gap, *padding));
+                    }
+                    *count -= 1;
+                    if let Some(found) = find(items, count) {
+                        return Some(found);
+                    }
+                }
+            }
+            None
+        }
+        let (kind, mut gap, mut pad) = if index == 0 {
+            (Container::Column, d.plan.gap, d.plan.padding)
+        } else if let Some(v) = find(&d.plan.layout, &mut (index - 1)) {
+            v
+        } else {
+            return;
+        };
+        title(ui, "Контейнер");
+        ui.label(text(kind.tag(), 16., BLUE));
+        let mut dim = match kind {
+            Container::Grid(n) => Some(u16::from(n)),
+            Container::ScrollArea(h) => Some(h),
+            _ => None,
+        };
+        let old = (gap, pad, dim);
+        ui.add(egui::Slider::new(&mut gap, 0..=96).text("Интервал"));
+        ui.add(egui::Slider::new(&mut pad, 0..=96).text("Отступ"));
+        if let Some(v) = &mut dim {
+            if matches!(kind, Container::Grid(_)) {
+                ui.add(egui::Slider::new(v, 1..=12).text("Столбцы"));
+            } else {
+                ui.add(egui::Slider::new(v, 32..=2048).text("Высота"));
+            }
+        }
+        if (gap, pad, dim) != old {
+            self.action = Some(Action::Settings(index, gap, pad, dim));
+        }
+        if ui
+            .add_enabled(!self.clip.is_empty(), egui::Button::new("Вставить внутрь"))
+            .clicked()
+        {
+            self.action = Some(Action::Paste);
+        }
+        ui.label("Перетащите виджет на название контейнера в дереве для вставки в конец.");
+    }
+}
+impl Studio {
+    pub fn apply_action(&mut self, op: Action) {
+        if !self.doc.current.valid() {
+            return;
+        }
+        let tools = &mut self.tools;
+        let source = &self.doc.current.source;
+        let d = &self.doc.current.draft;
+        let mut selection = tools.selected.clone();
+        if selection.is_empty()
+            && let Some(i) = d.selected
+        {
+            selection.insert(i);
+        }
+        let copies = || {
+            selection
+                .iter()
+                .filter_map(|i| d.plan.children.get(*i).cloned())
+                .collect::<Vec<_>>()
+        };
+        let end = tools
+            .group
+            .map(Destination::Inside)
+            .or_else(|| selection.last().copied().map(Destination::After))
+            .unwrap_or(Destination::Inside(0));
+        let empty = BTreeSet::new();
+        let group = tools.group;
+        let result = match op {
+            Action::Copy => {
+                tools.clip = copies();
+                self.status = format!("Скопировано элементов · {}", tools.clip.len());
+                return;
+            }
+            Action::Duplicate => studio_core::transfer(source, &empty, &copies(), Some(end)),
+            Action::Paste => studio_core::transfer(source, &empty, &tools.clip, Some(end)),
+            Action::Delete => studio_core::transfer(source, &selection, &[], None),
+            Action::Drop(Drag::Existing(i), dest) => {
+                if !selection.contains(&i) {
+                    selection = BTreeSet::from([i]);
+                }
+                studio_core::transfer(source, &selection, &[], Some(dest))
+            }
+            Action::Drop(Drag::Palette(kind), dest) => {
+                let mut next = d.clone();
+                next.add(kind);
+                if next.plan.children.len() == d.plan.children.len() {
+                    return;
+                }
+                studio_core::transfer(
+                    source,
+                    &empty,
+                    next.plan
+                        .children
+                        .get(d.plan.children.len()..)
+                        .unwrap_or_default(),
+                    Some(dest),
+                )
+            }
+            Action::Settings(idx, gap, pad, dim) => {
+                studio_core::container_settings(source, idx, gap, pad, dim).map(|s| (s, None))
+            }
+        };
+        match result {
+            Ok((s, i)) => {
+                self.doc.edit_source(s);
+                self.restored();
+                self.doc.current.draft.selected = i;
+                if matches!(op, Action::Settings(..)) {
+                    self.tools.group = group;
+                }
+            }
+            Err(e) => self.status = format!("Ошибка   {e}"),
+        }
+    }
+}

@@ -1,0 +1,1101 @@
+//! Positions in this module are byte offsets in the original UTF-8 document.
+//! Comments and whitespace stay in the source and are never regenerated.
+use super::{Diagnostic, error, quote, valid_name};
+use rui_model::{Container, FormPlan, Kind, Layout, MAX_NODES, MAX_SOURCE, Node};
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
+
+type Result<T> = std::result::Result<T, Diagnostic>;
+#[derive(Clone, Debug)]
+struct Token<'a> {
+    raw: &'a str,
+    span: Range<usize>,
+    line: usize,
+}
+impl Token<'_> {
+    fn fail(&self, code: &'static str, text: &str) -> Diagnostic {
+        error(self.line, code, text)
+    }
+    fn string(&self) -> Result<String> {
+        let s = self
+            .raw
+            .strip_prefix('"')
+            .and_then(|s| s.strip_suffix('"'))
+            .ok_or_else(|| self.fail("E001", "Нужна строка в кавычках"))?;
+        let mut out = String::new();
+        let mut it = s.chars();
+        while let Some(c) = it.next() {
+            if c == '\\' {
+                out.push(match it.next() {
+                    Some('n') => '\n',
+                    Some('t') => '\t',
+                    Some('r') => '\r',
+                    Some(c @ ('"' | '\\')) => c,
+                    _ => return Err(self.fail("E001", "Недопустимая escape-последовательность")),
+                });
+            } else {
+                out.push(c);
+            }
+        }
+        Ok(out)
+    }
+}
+fn tokens(source: &str) -> Result<Vec<Token<'_>>> {
+    if source.len() > MAX_SOURCE {
+        return Err(error(1, "G001", "Файл больше 256 КиБ"));
+    }
+    let mut list = Vec::new();
+    let mut depth = 0u32;
+    let mut tail = source.strip_prefix('\u{feff}').unwrap_or(source);
+    let mut line = 1;
+    while let Some(first) = tail.chars().next() {
+        let start = source.len() - tail.len();
+        if first == '\n' {
+            line += 1;
+        }
+        if matches!(first, ' ' | '\t' | '\n' | '\r') {
+            tail = tail.get(1..).unwrap_or_default();
+            continue;
+        }
+        if tail.starts_with("//") {
+            tail = tail
+                .find('\n')
+                .and_then(|i| tail.get(i..))
+                .unwrap_or_default();
+            continue;
+        }
+        let len = match first {
+            '"' => {
+                let mut escaped = false;
+                let mut end = None;
+                for (i, c) in tail.char_indices().skip(1) {
+                    if c < ' ' {
+                        return Err(error(
+                            line,
+                            "E001",
+                            "Незакрытая строка или управляющий символ",
+                        ));
+                    }
+                    if escaped {
+                        escaped = false;
+                        continue;
+                    }
+                    if c == '"' {
+                        end = Some(i + 1);
+                        break;
+                    }
+                    escaped = c == '\\';
+                }
+                end.ok_or_else(|| error(line, "E001", "Нет закрывающей кавычки"))?
+            }
+            '{' => {
+                depth += 1;
+                if depth > 12 {
+                    return Err(error(line, "E004", "Вложенность больше 12"));
+                }
+                1
+            }
+            '}' => {
+                depth = depth.saturating_sub(1);
+                1
+            }
+            '-' if tail.starts_with("->") => 2,
+            c if c.is_ascii_alphanumeric() || c == '_' => tail
+                .bytes()
+                .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_')
+                .count(),
+            _ => first.len_utf8(),
+        };
+        let (raw, rest) = tail.split_at(len);
+        list.push(Token {
+            raw,
+            span: start..start + len,
+            line,
+        });
+        tail = rest;
+    }
+    Ok(list)
+}
+
+struct Property<'a> {
+    value: Token<'a>,
+    span: Range<usize>,
+}
+struct Element<'a> {
+    typed: bool,
+    tag: Token<'a>,
+    name: Option<Token<'a>>,
+    props: BTreeMap<&'a str, Property<'a>>,
+    children: Vec<Element<'a>>,
+    end: usize,
+    close: Option<usize>,
+    insert: usize,
+}
+impl<'a> Element<'a> {
+    fn put(&mut self, key: &'a str, start: usize, t: Token<'a>) -> Result<()> {
+        if self.props.contains_key(key) {
+            return Err(t.fail("E021", "Свойство указано дважды"));
+        }
+        if t.raw == "bind" || t.raw == "sync" {
+            return Err(t.fail("E005", "Привязки данных не поддерживаются"));
+        }
+        if key == "on_click" && !valid_name(t.raw) {
+            return Err(t.fail("E013", "Недопустимое имя обработчика"));
+        }
+        self.end = t.span.end;
+        self.props.insert(
+            key,
+            Property {
+                span: start..t.span.end,
+                value: t,
+            },
+        );
+        Ok(())
+    }
+    fn value(&self, k: &str) -> Option<&Token<'a>> {
+        self.props.get(k).map(|p| &p.value)
+    }
+    fn check(&self, keys: &[&str]) -> Result<()> {
+        for (k, v) in &self.props {
+            if !keys.contains(k) {
+                return Err(v.value.fail(
+                    if matches!(*k, "x" | "y") {
+                        "E023"
+                    } else {
+                        "E020"
+                    },
+                    &format!("Свойство {k} недоступно для {}", self.tag.raw),
+                ));
+            }
+        }
+        Ok(())
+    }
+    fn number(&self, k: &str) -> Result<u8> {
+        let Some(v) = self.value(k) else {
+            return Ok(0);
+        };
+        v.raw
+            .parse::<u8>()
+            .ok()
+            .filter(|n| *n <= 96)
+            .ok_or_else(|| v.fail("E022", "Ожидается целое число 0…96"))
+    }
+    fn node(&self) -> Result<Node> {
+        if !self.children.is_empty() {
+            return Err(self
+                .tag
+                .fail("E011", "Вложенные элементы здесь недопустимы"));
+        }
+        let kind = match self.tag.raw {
+            "Image" => {
+                self.check(&["text", "width"])?;
+                Kind::Image
+            }
+            "ComboBox" | "RadioButton" => {
+                self.check(&["text", "value", "width"])?;
+                if self.tag.raw == "ComboBox" {
+                    Kind::ComboBox
+                } else {
+                    Kind::RadioButton
+                }
+            }
+            "Label" => {
+                self.check(&["text", "width"])?;
+                Kind::Label
+            }
+            "TextBox" => {
+                self.check(&["text", "placeholder", "width"])?;
+                Kind::TextBox
+            }
+            "Checkbox" | "CheckBox" => {
+                self.check(&["text", "checked", "width"])?;
+                Kind::Checkbox
+            }
+            "Slider" | "ProgressBar" => {
+                self.check(&["text", "value", "width"])?;
+                if self.tag.raw == "Slider" {
+                    Kind::Slider
+                } else {
+                    Kind::ProgressBar
+                }
+            }
+            "Button" => {
+                self.check(&["text", "width", "on_click"])?;
+                Kind::Button
+            }
+            _ => {
+                return Err(self.tag.fail("E011", "Неизвестный компонент колонки"));
+            }
+        };
+        let mut node = Node::new(kind);
+        node.name = self.name.as_ref().map(|t| t.raw.to_owned());
+        node.text = self
+            .value("text")
+            .map(Token::string)
+            .transpose()?
+            .unwrap_or_default();
+        node.placeholder = self
+            .value("placeholder")
+            .map(Token::string)
+            .transpose()?
+            .unwrap_or_default();
+        if let Some(t) = self.value("checked") {
+            node.value = match t.raw {
+                "true" => 1,
+                "false" => 0,
+                _ => return Err(t.fail("E022", "Ожидается true или false")),
+            };
+        }
+        if let Some(t) = self.value("value") {
+            node.value = t
+                .raw
+                .parse::<u8>()
+                .ok()
+                .filter(|v| *v <= 100)
+                .ok_or_else(|| t.fail("E022", "Ожидается целое число от 0 до 100"))?;
+        }
+        if matches!(kind, Kind::ComboBox | Kind::RadioButton) {
+            let len = node.text.split('|').count();
+            if len > 101
+                || node.text.split('|').any(|s| s.trim().is_empty())
+                || usize::from(node.value) >= len
+            {
+                return Err(self.tag.fail(
+                    "E022",
+                    "Укажите от 1 до 101 вариантов через | и индекс от нуля в пределах списка",
+                ));
+            }
+        }
+        if kind == Kind::Image
+            && !node.text.is_empty()
+            && (!node.text.starts_with("89504e470d0a1a0a")
+                || !node.text.len().is_multiple_of(2)
+                || !node.text.bytes().all(|c| c.is_ascii_hexdigit()))
+        {
+            return Err(self.tag.fail("E022", "Нужны данные PNG в hex"));
+        }
+        node.typed = self.typed;
+        node.handler = self.value("on_click").map(|t| t.raw.into());
+        if let Some(t) = self.value("width") {
+            node.fill = match t.raw {
+                "fill" => true,
+                "auto" => false,
+                _ => return Err(t.fail("E022", "Поддержаны width=fill и width=auto")),
+            };
+        }
+        Ok(node)
+    }
+}
+
+struct Parser<'a> {
+    input: std::vec::IntoIter<Token<'a>>,
+    last: usize,
+}
+impl<'a> Parser<'a> {
+    fn peek(&self) -> Option<&Token<'a>> {
+        self.input.as_slice().first()
+    }
+    fn is(&self, s: &str) -> bool {
+        self.peek().is_some_and(|t| t.raw == s)
+    }
+    fn take(&mut self) -> Result<Token<'a>> {
+        let t = self.input.next().ok_or_else(|| {
+            error(
+                self.last,
+                "E003",
+                "Не хватает закрывающей скобки или значения",
+            )
+        })?;
+        self.last = t.line;
+        Ok(t)
+    }
+    fn need(&mut self, key: &str, line: usize) -> Result<Token<'a>> {
+        let t = self.take()?;
+        if t.raw != key || t.line != line {
+            return Err(t.fail("E002", &format!("Ожидается «{key}»")));
+        }
+        Ok(t)
+    }
+    fn property(&mut self, e: &mut Element<'a>, sep: &str) -> Result<()> {
+        let key = self.take()?;
+        self.need(sep, key.line)?;
+        let value = self.take()?;
+        if value.line != key.line || value.raw == "}" {
+            return Err(key.fail("E002", "Требуется значение свойства"));
+        }
+        if value.raw == "-" {
+            return Err(value.fail("E022", "Отрицательный размер недопустим"));
+        }
+        if key.raw == "size" && self.is(",") {
+            self.take()?;
+            let _ = self.take()?;
+        }
+        if (key.raw == "size" && (e.props.contains_key("width") || e.props.contains_key("height")))
+            || (matches!(key.raw, "width" | "height") && e.props.contains_key("size"))
+        {
+            return Err(key.fail("E021", "Размер указан дважды"));
+        }
+        if matches!(key.raw, "x" | "y" | "position") {
+            return Err(key.fail("E023", "Координаты допустимы только внутри Canvas"));
+        }
+        let value = if key.raw == "on_click" {
+            self.event(e, value)?
+        } else {
+            value
+        };
+        e.put(key.raw, key.span.start, value)
+    }
+    fn event(&mut self, e: &mut Element<'a>, mut method: Token<'a>) -> Result<Token<'a>> {
+        let bad = || error(method.line, "E025", "Разрешён только аргумент (event)");
+        if self.is("(") {
+            self.take()?;
+            if !self.is("event") {
+                return Err(bad());
+            }
+            self.take()?;
+            if !self.is(")") {
+                return Err(bad());
+            }
+            let end = self.take()?;
+            if end.line != method.line {
+                return Err(bad());
+            }
+            method.span.end = end.span.end;
+            e.typed = true;
+        }
+        if self.is(";") || self.is("(") {
+            return Err(bad());
+        }
+        Ok(method)
+    }
+    fn element(&mut self) -> Result<Element<'a>> {
+        let tag = self.take()?;
+        if tag.raw == "Canvas" {
+            return Err(tag.fail("E011", "Canvas пока не поддерживается в Dev4a"));
+        }
+        let line = tag.line;
+        let mut e = Element {
+            typed: false,
+            end: tag.span.end,
+            insert: tag.span.end,
+            tag,
+            name: None,
+            props: BTreeMap::new(),
+            children: vec![],
+            close: None,
+        };
+        if let Some(t) = self.peek()
+            && t.line == line
+            && t.raw.starts_with(|c: char| c.is_ascii_alphabetic())
+            && self.input.as_slice().get(1).is_none_or(|t| t.raw != "=")
+        {
+            let t = self.take()?;
+            if !if e.tag.raw == "Window" {
+                t.raw.starts_with(|c: char| c.is_ascii_uppercase())
+                    && t.raw.bytes().all(|c| c.is_ascii_alphanumeric())
+                    && t.raw != "Self"
+            } else {
+                valid_name(t.raw)
+            } {
+                return Err(t.fail("E013", "Недопустимое или зарезервированное имя"));
+            }
+            e.end = t.span.end;
+            e.name = Some(t);
+        }
+        if let Some(t) = self.peek()
+            && t.line == line
+            && t.raw.starts_with('"')
+        {
+            if t.span.start == e.end {
+                return Err(t.fail("E002", "Перед строкой нужен пробел"));
+            }
+            let key = match e.tag.raw {
+                "Window" => "title",
+                "Image" | "RadioButton" | "ComboBox" | "Slider" | "ProgressBar" | "Checkbox"
+                | "CheckBox" | "Button" | "Label" => "text",
+                _ => return Err(t.fail("E020", "Неожиданный текст в заголовке")),
+            };
+            let t = self.take()?;
+            e.put(key, t.span.start, t)?;
+        }
+        while let Some(t) = self.peek()
+            && t.line == line
+            && t.raw.starts_with(|c: char| c.is_ascii_lowercase())
+        {
+            if t.span.start == e.end {
+                return Err(t.fail("E002", "Нужен пробел перед свойством"));
+            }
+            self.property(&mut e, "=")?;
+        }
+        e.insert = e.end;
+        if self.is("->") && self.last == line {
+            let arrow = self.need("->", line)?;
+            if e.tag.raw != "Button" {
+                return Err(arrow.fail("E024", "Стрелка допустима только у Button"));
+            }
+            let method = self.take()?;
+            if method.line != line {
+                return Err(arrow.fail("E025", "Требуется имя метода"));
+            }
+            let method = self.event(&mut e, method)?;
+            e.put("on_click", arrow.span.start, method)?;
+        }
+        if self.is("{") {
+            self.need("{", line)?;
+            let mut first = true;
+            while !self.is("}") {
+                let Some(t) = self.peek() else {
+                    return Err(error(self.last, "E003", "Не закрыт блок"));
+                };
+                if !first && t.line == self.last {
+                    return Err(t.fail("E002", "Нужен перевод строки между объявлениями"));
+                }
+                if t.raw.starts_with(|c: char| c.is_ascii_uppercase()) {
+                    if e.children.len() >= MAX_NODES {
+                        return Err(t.fail("G002", "Слишком много элементов"));
+                    }
+                    e.children.push(self.element()?);
+                } else {
+                    self.property(&mut e, ":")?;
+                }
+                first = false;
+            }
+            let close = self.take()?;
+            e.end = close.span.end;
+            e.close = Some(close.span.start);
+        }
+        Ok(e)
+    }
+}
+
+fn syntax(source: &str) -> Result<Element<'_>> {
+    let mut p = Parser {
+        input: tokens(source)?.into_iter(),
+        last: 1,
+    };
+    let mut root = p.element()?;
+    if root.tag.raw == "Window"
+        && root.children.len() == 1
+        && root.children.first().is_some_and(|c| c.tag.raw != "Column")
+    {
+        let mut tag = root.tag.clone();
+        tag.raw = "Column";
+        let children = std::mem::take(&mut root.children);
+        root.children.push(Element {
+            typed: false,
+            tag,
+            name: None,
+            props: BTreeMap::new(),
+            children,
+            end: root.end,
+            close: root.close,
+            insert: root.insert,
+        });
+    }
+    if let Some(t) = p.peek() {
+        return Err(t.fail("E010", "Ожидается одно окно"));
+    }
+    Ok(root)
+}
+
+pub fn parse(source: &str) -> Result<FormPlan> {
+    let root = syntax(source)?;
+    if root.tag.raw != "Window" {
+        return Err(root.tag.fail("E011", "Ожидается Window"));
+    }
+    root.check(&["title"])?;
+    if root.children.len() != 1 {
+        return Err(root.tag.fail("E010", "Окно должно содержать одну колонку"));
+    }
+    let col = root
+        .children
+        .first()
+        .ok_or_else(|| root.tag.fail("E010", "Добавьте Column"))?;
+    if col.tag.raw != "Column" || col.name.is_some() || col.close.is_none() {
+        return Err(col.tag.fail("E011", "Ожидается блок Column без имени"));
+    }
+    col.check(&["gap", "padding"])?;
+    let name = root
+        .name
+        .as_ref()
+        .ok_or_else(|| root.tag.fail("E013", "Нужно имя окна"))?
+        .raw
+        .to_string();
+    let title = root
+        .value("title")
+        .map(Token::string)
+        .transpose()?
+        .unwrap_or_else(|| name.clone());
+    let mut children = vec![];
+    let mut names = BTreeSet::new();
+    let mut budget = MAX_NODES;
+    let layout = collect(col, &mut children, &mut names, &mut budget)?;
+    let mut sig = BTreeMap::new();
+    for (index, n) in children.iter().enumerate() {
+        if let Some(h) = &n.handler
+            && sig.insert(h, n.typed).is_some_and(|v| v != n.typed)
+        {
+            return Err(error(
+                node_line(source, index).unwrap_or(1),
+                "E030",
+                format!("Несовместимые сигнатуры {h}"),
+            ));
+        }
+    }
+    Ok(FormPlan {
+        instance: Default::default(),
+        layout,
+        name,
+        title,
+        padding: col.number("padding")?,
+        gap: col.number("gap")?,
+        children,
+    })
+}
+
+#[derive(Default)]
+struct Edits(Vec<(Range<usize>, String)>);
+impl Edits {
+    fn prop(&mut self, elem: &Element<'_>, k: &str, value: Option<String>) {
+        if let Some(old) = elem.props.get(k) {
+            if let Some(s) = value {
+                self.0.push((old.value.span.clone(), s));
+            } else {
+                self.0.push((old.span.clone(), String::new()));
+            }
+        } else if let Some(s) = value {
+            let s = if k == "on_click" {
+                format!(" -> {s}")
+            } else {
+                format!(" {k}={s}")
+            };
+            self.0.push((elem.insert..elem.insert, s));
+        }
+    }
+    fn node(&mut self, e: &Element<'_>, old: &Node, new: &Node) {
+        if old.name != new.name {
+            let a = e.tag.span.end;
+            let b = e.name.as_ref().map_or(a, |n| n.span.end);
+            self.0.push((
+                a..b,
+                new.name
+                    .as_ref()
+                    .map_or_else(String::new, |s| format!(" {s}")),
+            ));
+        }
+        if old.text != new.text {
+            self.prop(e, "text", Some(quote(&new.text)));
+        }
+        if old.placeholder != new.placeholder {
+            self.prop(e, "placeholder", Some(quote(&new.placeholder)));
+        }
+        if old.value != new.value {
+            if new.kind == Kind::Checkbox {
+                self.prop(e, "checked", Some((new.value != 0).to_string()));
+            } else {
+                self.prop(e, "value", Some(new.value.to_string()));
+            }
+        }
+        if old.fill != new.fill {
+            self.prop(
+                e,
+                "width",
+                Some(if new.fill { "fill" } else { "auto" }.into()),
+            );
+        }
+        if old.handler != new.handler || old.typed != new.typed {
+            self.prop(
+                e,
+                "on_click",
+                new.handler.as_ref().map(|h| {
+                    if new.typed {
+                        format!("{h}(event)")
+                    } else {
+                        h.clone()
+                    }
+                }),
+            );
+        }
+    }
+    fn apply(mut self, source: &str) -> Result<String> {
+        self.0.sort_by_key(|(span, _)| (span.start, span.end));
+        let mut out = String::new();
+        let mut cursor = 0;
+        for (span, s) in self.0 {
+            out.push_str(source.get(cursor..span.start).ok_or_else(ambiguous)?);
+            out.push_str(&s);
+            cursor = span.end;
+        }
+        out.push_str(source.get(cursor..).ok_or_else(ambiguous)?);
+        Ok(out)
+    }
+}
+fn ambiguous() -> Diagnostic {
+    error(1, "G003", "Неоднозначная правка. Исходный текст сохранён.")
+}
+fn block(e: &Element<'_>, source: &str) -> Range<usize> {
+    let tail = source
+        .get(e.end..)
+        .unwrap_or_default()
+        .split(['\r', '\n'])
+        .next()
+        .unwrap_or_default();
+    let extra = if tail.trim_start().starts_with("//") {
+        tail.len()
+    } else {
+        0
+    };
+    e.tag.span.start..e.end + extra
+}
+fn line_start(source: &str, i: usize) -> usize {
+    source
+        .get(..i)
+        .and_then(|s| s.rfind('\n'))
+        .map_or(0, |n| n + 1)
+}
+fn indentation(source: &str, i: usize) -> Option<&str> {
+    source
+        .get(line_start(source, i)..i)
+        .filter(|s| s.trim().is_empty())
+}
+/// Apply one designer operation. Commit only when re-parsing gives the requested model.
+pub fn patch(source: &str, next: &FormPlan, selected: Option<usize>) -> Result<String> {
+    let base = parse(source)?;
+    if &base == next {
+        return Ok(source.to_owned());
+    }
+    let root = syntax(source)?;
+    let col = root.children.first().ok_or_else(ambiguous)?;
+    if col.tag.span == root.tag.span
+        && (base.layout != next.layout || base.padding != next.padding || base.gap != next.gap)
+    {
+        let start = col.children.first().ok_or_else(ambiguous)?.tag.span.start;
+        let end = col.close.ok_or_else(ambiguous)?;
+        let mut expanded = source.to_owned();
+        let nl = if source.contains("\r\n") {
+            "\r\n"
+        } else {
+            "\n"
+        };
+        expanded.insert_str(end, &format!("{nl}}}{nl}"));
+        expanded.insert_str(start, &format!("Column {{{nl}"));
+        return patch(&expanded, next, selected);
+    }
+    let mut changes = Edits::default();
+    if base.title != next.title {
+        changes.prop(&root, "title", Some(quote(&next.title)));
+    }
+    if base.gap != next.gap {
+        changes.prop(col, "gap", Some(next.gap.to_string()));
+    }
+    if base.padding != next.padding {
+        changes.prop(col, "padding", Some(next.padding.to_string()));
+    }
+    let mut flat = Vec::new();
+    leaves(col, &mut flat);
+    let a = &base.children;
+    let b = &next.children;
+    if b.len() == a.len() + 1 {
+        let i = selected.ok_or_else(ambiguous)?;
+        let n = b.get(i).ok_or_else(ambiguous)?;
+        let at = flat
+            .get(i)
+            .map(|e| e.tag.span.start)
+            .or(col.close)
+            .ok_or_else(ambiguous)?;
+        let indent = flat
+            .get(i)
+            .and_then(|e| indentation(source, e.tag.span.start))
+            .or_else(|| {
+                flat.first()
+                    .and_then(|e| indentation(source, e.tag.span.start))
+            })
+            .unwrap_or("        ");
+        let mut only = next.clone();
+        only.layout = vec![Layout::Slot];
+        only.children = vec![n.clone()];
+        let line = super::format_plan(&only)
+            .lines()
+            .nth(2)
+            .ok_or_else(ambiguous)?
+            .trim_start()
+            .to_owned();
+        let nl = if source.contains("\r\n") {
+            "\r\n"
+        } else {
+            "\n"
+        };
+        if indentation(source, at).is_some() {
+            let at = line_start(source, at);
+            changes.0.push((at..at, format!("{indent}{line}{nl}")));
+        } else {
+            changes
+                .0
+                .push((at..at, format!("{nl}{indent}{line}{nl}{indent}")));
+        }
+    } else if b.len() + 1 == a.len() {
+        let i = selected
+            .filter(|&i| i < a.len() && a.iter().take(i).chain(a.iter().skip(i + 1)).eq(b.iter()))
+            .unwrap_or_else(|| {
+                a.iter()
+                    .zip(b)
+                    .position(|(old, new)| old != new)
+                    .unwrap_or(b.len())
+            });
+        let mut range = block(flat.get(i).ok_or_else(ambiguous)?, source);
+        if indentation(source, range.start).is_some()
+            && let Some(tail) = source.get(range.end..)
+            && let Some(n) = tail.find('\n')
+            && tail.get(..n).is_some_and(|s| s.trim().is_empty())
+        {
+            range.start = line_start(source, range.start);
+            range.end += n + 1;
+        }
+        changes.0.push((range, String::new()));
+    } else if a.len() == b.len() && a != b {
+        let mut used = BTreeSet::new();
+        let order: Option<Vec<_>> = b
+            .iter()
+            .map(|n| {
+                a.iter()
+                    .enumerate()
+                    .find_map(|(i, old)| (old == n && used.insert(i)).then_some(i))
+            })
+            .collect();
+        if let Some(order) = order {
+            for (i, j) in order.into_iter().enumerate().filter(|(i, j)| i != j) {
+                let dest = block(flat.get(i).ok_or_else(ambiguous)?, source);
+                let from = block(flat.get(j).ok_or_else(ambiguous)?, source);
+                changes
+                    .0
+                    .push((dest, source.get(from).ok_or_else(ambiguous)?.to_owned()));
+            }
+        } else {
+            for ((e, old), new) in flat.iter().zip(a).zip(b) {
+                changes.node(e, old, new);
+            }
+        }
+    }
+    let text = changes.apply(source)?;
+    if &parse(&text)? != next {
+        return Err(ambiguous());
+    }
+    Ok(text)
+}
+
+pub fn node_line(source: &str, index: usize) -> Option<usize> {
+    let root = syntax(source).ok()?;
+    let mut flat = vec![];
+    leaves(root.children.first()?, &mut flat);
+    Some(flat.get(index)?.tag.line)
+}
+
+fn group(e: &Element<'_>) -> bool {
+    matches!(e.tag.raw, "Column" | "Row" | "Grid" | "ScrollArea")
+}
+fn collect(
+    parent: &Element<'_>,
+    children: &mut Vec<Node>,
+    names: &mut BTreeSet<String>,
+    budget: &mut usize,
+) -> Result<Vec<Layout>> {
+    let mut items = Vec::new();
+    for e in &parent.children {
+        *budget = budget
+            .checked_sub(1)
+            .ok_or_else(|| e.tag.fail("G002", "Не более 256 элементов и контейнеров"))?;
+        if group(e) {
+            if e.name.is_some() || e.close.is_none() {
+                return Err(e.tag.fail("E011", "Нужен блок контейнера без имени"));
+            }
+            let dim = |key: &str, min: u16, max: u16, default: u16| -> Result<u16> {
+                let Some(t) = e.value(key) else {
+                    return Ok(default);
+                };
+                t.raw
+                    .parse::<u16>()
+                    .ok()
+                    .filter(|n| (min..=max).contains(n))
+                    .ok_or_else(|| t.fail("E022", &format!("Допустимо {min}…{max}")))
+            };
+            let kind = match e.tag.raw {
+                "Grid" => {
+                    e.check(&["columns", "gap", "padding"])?;
+                    Container::Grid(dim("columns", 1, 12, 2)? as u8)
+                }
+                "ScrollArea" => {
+                    e.check(&["height", "gap", "padding"])?;
+                    Container::ScrollArea(dim("height", 32, 2048, 160)?)
+                }
+                _ => {
+                    e.check(&["gap", "padding"])?;
+                    if e.tag.raw == "Row" {
+                        Container::Row
+                    } else {
+                        Container::Column
+                    }
+                }
+            };
+            items.push(Layout::Group {
+                kind,
+                gap: e.number("gap")?,
+                padding: e.number("padding")?,
+                items: collect(e, children, names, budget)?,
+            });
+        } else {
+            let n = e.node()?;
+            if let Some(id) = &n.name
+                && !names.insert(id.clone())
+            {
+                return Err(e.tag.fail("E012", "Повтор имени в форме"));
+            }
+            children.push(n);
+            items.push(Layout::Slot);
+        }
+    }
+    Ok(items)
+}
+fn leaves<'a, 's>(e: &'a Element<'s>, out: &mut Vec<&'a Element<'s>>) {
+    for child in &e.children {
+        if group(child) {
+            leaves(child, out);
+        } else {
+            out.push(child);
+        }
+    }
+}
+
+/// Wrap a run of siblings or remove the innermost compact wrapper.
+pub fn regroup(
+    source: &str,
+    index: usize,
+    kind: Option<Container>,
+    amount: usize,
+) -> Result<String> {
+    let root = syntax(source)?;
+    let col = root.children.first().ok_or_else(ambiguous)?;
+    let mut flat = vec![];
+    leaves(col, &mut flat);
+    let leaf = flat.get(index).ok_or_else(ambiguous)?;
+    let mut parent = col;
+    let first = loop {
+        let (i, e) = parent
+            .children
+            .iter()
+            .enumerate()
+            .find(|(_, child)| child.tag.span.start <= leaf.tag.span.start && child.end >= leaf.end)
+            .ok_or_else(ambiguous)?;
+        if !group(e) {
+            break i;
+        }
+        parent = e;
+    };
+    let mut edits = Edits::default();
+    let nl = if source.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    if let Some(tag) = kind {
+        let tail = parent.children.get(first..).ok_or_else(ambiguous)?;
+        let last = tail
+            .get(amount.min(tail.len()).saturating_sub(1))
+            .ok_or_else(ambiguous)?;
+        let start = leaf.tag.span.start;
+        let end = block(last, source).end;
+        let pad = indentation(source, start).unwrap_or_default();
+        let body = source
+            .get(start..end)
+            .ok_or_else(ambiguous)?
+            .replace(nl, &format!("{nl}    "));
+        edits.0.push((
+            start..end,
+            format!("{} gap=8 {{{nl}{pad}    {body}{nl}{pad}}}", tag.header()),
+        ));
+    } else {
+        if std::ptr::eq(parent, col) {
+            return Err(parent.tag.fail("G004", "Нельзя удалить корневую колонку"));
+        }
+        let start = parent.tag.span.start;
+        let open = parent.insert;
+        let close = parent.close.ok_or_else(ambiguous)?;
+        let brace = source
+            .get(open..close)
+            .and_then(|s| s.find('{'))
+            .ok_or_else(ambiguous)?
+            + open;
+        if parent.props.values().any(|v| v.span.start > brace) {
+            return Err(parent
+                .tag
+                .fail("G005", "Сначала перенесите свойства в заголовок контейнера"));
+        }
+        edits.0.push((start..brace + 1, String::new()));
+        edits.0.push((close..close + 1, String::new()));
+    }
+    let new = edits.apply(source)?;
+    if parse(&new)?.children != parse(source)?.children {
+        return Err(ambiguous());
+    }
+    Ok(new)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Destination {
+    Before(usize),
+    After(usize),
+    Inside(usize),
+}
+fn groups<'a, 's>(e: &'a Element<'s>, out: &mut Vec<&'a Element<'s>>) {
+    out.push(e);
+    for child in &e.children {
+        if group(child) {
+            groups(child, out);
+        }
+    }
+}
+pub fn container_settings(
+    source: &str,
+    index: usize,
+    gap: u8,
+    padding: u8,
+    dimension: Option<u16>,
+) -> Result<String> {
+    let root = syntax(source)?;
+    let mut all = vec![];
+    groups(root.children.first().ok_or_else(ambiguous)?, &mut all);
+    let e = all.get(index).ok_or_else(ambiguous)?;
+    let mut changes = Edits::default();
+    for (key, v) in [("gap", gap), ("padding", padding)] {
+        if e.number(key)? != v {
+            changes.prop(e, key, Some(v.to_string()));
+        }
+    }
+    if let Some(v) = dimension {
+        changes.prop(
+            e,
+            if e.tag.raw == "Grid" {
+                "columns"
+            } else {
+                "height"
+            },
+            Some(v.to_string()),
+        );
+    }
+    let next = changes.apply(source)?;
+    parse(&next)?;
+    Ok(next)
+}
+
+/// Apply removals and insertions against one immutable source version.
+/// Preserve the original spelling and trailing comments for moved controls.
+pub fn transfer(
+    source: &str,
+    remove: &BTreeSet<usize>,
+    copies: &[Node],
+    dest: Option<Destination>,
+) -> Result<(String, Option<usize>)> {
+    let root = syntax(source)?;
+    let col = root.children.first().ok_or_else(ambiguous)?;
+    let mut flat = vec![];
+    leaves(col, &mut flat);
+    let mut edits = Edits::default();
+    let mut lines = Vec::new();
+    let mut names: BTreeSet<_> = flat
+        .iter()
+        .filter_map(|e| e.name.as_ref().map(|n| n.raw.to_owned()))
+        .collect();
+    let mut plan = parse(source)?;
+    if let Some(Destination::Before(i) | Destination::After(i)) = dest
+        && remove.contains(&i)
+    {
+        return Ok((source.to_owned(), Some(i)));
+    }
+    for &i in remove {
+        let mut span = block(flat.get(i).ok_or_else(ambiguous)?, source);
+        lines.push(source.get(span.clone()).ok_or_else(ambiguous)?.to_owned());
+        if indentation(source, span.start).is_some()
+            && let Some(rest) = source.get(span.end..)
+            && let Some(n) = rest.find('\n')
+            && rest.get(..n).is_some_and(|s| s.trim().is_empty())
+        {
+            span.start = line_start(source, span.start);
+            span.end += n + 1;
+        }
+        edits.0.push((span, String::new()));
+    }
+    for n in copies {
+        let mut node = n.clone();
+        if let Some(name) = &mut node.name {
+            let original = name.clone();
+            let mut i = 1;
+            while !names.insert(name.clone()) {
+                *name = format!("{original}_{i}");
+                i += 1;
+            }
+        }
+        plan.layout = vec![Layout::Slot];
+        plan.children = vec![node];
+        lines.push(
+            super::format_plan(&plan)
+                .lines()
+                .nth(2)
+                .ok_or_else(ambiguous)?
+                .trim_start()
+                .to_string(),
+        );
+    }
+    let mut selected = None;
+    if let Some(target) = dest {
+        if lines.is_empty() {
+            return Err(ambiguous());
+        }
+        let (at, extra) = match target {
+            Destination::Inside(i) => {
+                let mut all = vec![];
+                groups(col, &mut all);
+                (
+                    all.get(i).and_then(|e| e.close).ok_or_else(ambiguous)?,
+                    true,
+                )
+            }
+            Destination::Before(i) => (flat.get(i).ok_or_else(ambiguous)?.tag.span.start, false),
+            Destination::After(i) => (block(flat.get(i).ok_or_else(ambiguous)?, source).end, false),
+        };
+        let index = flat
+            .iter()
+            .enumerate()
+            .filter(|(i, e)| e.tag.span.start < at && !remove.contains(i))
+            .count();
+        selected = Some(index);
+        let nl = if source.contains("\r\n") {
+            "\r\n"
+        } else {
+            "\n"
+        };
+        let lead = source
+            .get(line_start(source, at)..at)
+            .ok_or_else(ambiguous)?;
+        let pad: String = lead.chars().take_while(|c| c.is_whitespace()).collect();
+        let indent = if extra {
+            format!("{pad}    ")
+        } else {
+            pad.clone()
+        };
+        let body = lines.join(&format!("{nl}{indent}"));
+        let text = match target {
+            Destination::Before(_) => format!("{body}{nl}{pad}"),
+            Destination::After(_) => format!("{nl}{pad}{body}"),
+            Destination::Inside(_) if lead.trim().is_empty() => format!("    {body}{nl}{pad}"),
+            Destination::Inside(_) => format!("{nl}{indent}{body}{nl}{pad}"),
+        };
+        edits.0.push((at..at, text));
+    }
+    let text = edits.apply(source)?;
+    let after = parse(&text)?;
+    if after.children.len()
+        != flat.len() - remove.len() + if dest.is_some() { lines.len() } else { 0 }
+    {
+        return Err(ambiguous());
+    }
+    Ok((text, selected))
+}

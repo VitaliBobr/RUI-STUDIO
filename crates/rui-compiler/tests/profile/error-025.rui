@@ -1,0 +1,1 @@
+Window Demo { Button a -> save(user) }

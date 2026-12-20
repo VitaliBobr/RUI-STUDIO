@@ -1,0 +1,20 @@
+   Compiling rui-compiler v0.1.0-dev (<repo>/crates/rui-compiler)
+   Compiling studio-core v0.1.0-dev (<repo>/crates/studio-core)
+   Compiling rui-studio v0.1.0-dev (<repo>/apps/rui-studio)
+    Finished `release` profile [optimized] target(s) in 5.45s
+     Running unittests src/main.rs (target/release/build/rui-studio/b91e526928487877/out/rui_studio-b91e526928487877)
+
+running 11 tests
+test tests::multiple_controls_and_history ... ok
+test tests::move_to_grid_header ... ok
+test tests::checkbox_preview_does_not_change_source ... ok
+test tests::drag_existing_and_undo_once ... ok
+test tests::group_and_undo ... ok
+test tests::drag_button_from_palette_and_open_handler ... ok
+test tests::preview_choices_and_shortcuts ... ok
+test tests::edit_rui_through_keyboard ... ok
+test tests::create_form_and_refuse_overwrite ... ok
+test tests::designer_interaction ... ok
+test tests::screenshot ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.40s

@@ -1,0 +1,10 @@
+    Blocking waiting for file lock on build directory
+    Finished `release` profile [optimized] target(s) in 0.46s
+     Running unittests src/main.rs (target/release/build/rui-studio/223414c9f4938cc5/out/rui_studio-223414c9f4938cc5)
+
+running 1 test
+test tests::build_button ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 2.82s
+
+OK · aarch64 · Приветствие · элементов 4 · egui без окна

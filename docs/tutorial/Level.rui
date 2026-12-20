@@ -1,0 +1,9 @@
+Window Level "Уровень сигнала" {
+    Column padding=16 gap=10 {
+        Checkbox enabled "Сигнал включён" checked=true
+        Slider level value=65 width=fill
+        Button apply "Применить" -> apply_click
+        ProgressBar meter value=0 width=fill
+        Label status "Выберите уровень и нажмите «Применить»"
+    }
+}

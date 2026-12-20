@@ -1,0 +1,7 @@
+stages: [test]
+verify-g0:
+  stage: test
+  tags: [rui-linux]
+  when: manual
+  script:
+    - sh ci/check.sh
