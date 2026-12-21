@@ -1,6 +1,11 @@
-const CACHE = "rui-mobile-v3";
-const FILES = ["./","./index.html","./app.js","./manifest.webmanifest"];
-self.addEventListener("install", e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(FILES))));
+const CACHE = "rui-mobile-v4";
+const FILES = ["./","./index.html","./app.js","./manifest.webmanifest","./icon.svg"];
+self.addEventListener("install", e=>e.waitUntil(caches.open(CACHE).then(async c=>{
+  await c.addAll(FILES);
+  for(const file of ["./wasm/rui_mobile_core.js","./wasm/rui_mobile_core_bg.wasm"]) {
+    try {await c.add(file);}catch {}
+  }
+})));
 self.addEventListener("activate", e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith("rui-mobile-")&&k!==CACHE).map(k=>caches.delete(k))))));
 self.addEventListener("fetch", e=>{
   if(e.request.method!=="GET")return;

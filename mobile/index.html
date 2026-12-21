@@ -15,6 +15,10 @@
 .editor textarea::selection{background:#96baff70;color:transparent}
 .tok-string{color:#19704c}.tok-comment{color:#68758a}.tok-key{color:#5633b2;font-weight:600}.tok-num{color:#a34813}
 #suggestions{display:flex;flex-wrap:wrap;gap:4px}#suggestions button{font:14px monospace}
+#preview{background:white;border:1px solid #aebbd3;border-radius:8px;padding:12px;min-height:80px}
+.preview-group{display:flex;gap:8px;min-width:0}.preview-group.column{flex-direction:column}.preview-group.row{flex-direction:row;flex-wrap:wrap}
+.preview-group input{font:inherit;padding:8px;border:1px solid #aebbd3;border-radius:6px;min-width:0}
+button[aria-pressed=true]{background:#dce7ff;border-color:#3055cf}
 </style>
 <h1>RUI Mobile</h1>
 <p id="status" role="status"></p>
@@ -23,7 +27,11 @@
 <p id="diagnostic" role="status"></p>
 <section><label for="rust">Код Rust</label><textarea id="rust" spellcheck="false"></textarea></section>
 <section><div id="suggestions" aria-label="Подсказки кода"></div><small>Подсказки появляются при вводе. Tab вставляет первую подсказку.</small></section>
-<section><h2>Компоненты</h2><nav id="palette"></nav><pre id="tree"></pre></section>
+<section><h2>Дерево компонентов</h2>
+<nav id="nodes"></nav>
+<nav><button id="deleteNode">Удалить</button><button id="upNode">Выше</button><button id="downNode">Ниже</button></nav>
+<h3>Добавить в контейнер</h3><nav id="palette"></nav><pre id="tree"></pre></section>
+<section><h2>Предпросмотр</h2><div id="preview"></div></section>
 <section><h2>Очередь сборки</h2><select id="target" aria-label="Цель"><option>android</option><option>linux</option><option>windows</option></select> <button id="queue">Добавить ревизию</button> <button id="jobs">Экспорт очереди</button><pre id="list"></pre></section>
 <section><h2>Сборочный сервер</h2>
 <label>Токен <input id="token" type="password" autocomplete="off"></label>

@@ -84,12 +84,57 @@ function outline(text) {
 }
 function addWidget(text, kind) {
   if (!["Label","TextBox","PasswordBox","Button","CheckBox","Row","Column"].includes(kind)) throw Error("Неизвестный компонент");
-  const pos = text.lastIndexOf("}");
-  if (pos < 0) throw Error("Закройте окно");
-  const inner = text.lastIndexOf("}", pos-1);
-  if (inner < 0) throw Error("Нужна колонка");
-  const node = kind === "Row" || kind === "Column" ? kind+" {}" : kind;
-  return text.slice(0,inner)+"        "+node+"\n"+text.slice(inner);
+  return insertWidget(text,kind,null);
+}
+// The tree editor operates on complete lines and leaves the original text intact.
+function treeNodes(text) {
+  const nodes=[],stack=[];
+  let start=0;
+  for(const line of text.split("\n")) {
+    const clean=line.replace(/"(?:\\.|[^"\\])*"|\/\/.*$/g,"");
+    const match=clean.match(/^\s*(Window|Column|Row|Grid|Canvas|ScrollArea|Label|TextBox|PasswordBox|Button|CheckBox|Slider|ProgressBar|ComboBox|RadioButton|Image)\b/);
+    if(match) {
+      const n={kind:match[1],start,end:start+line.length+1,parent:stack.at(-1)??null,closed:true};
+      const index=nodes.push(n)-1;
+      if(clean.includes("{")&&!clean.includes("}")){n.closed=false;stack.push(index);}
+    } else if(/^\s*}/.test(clean) && stack.length) {
+      const n=nodes[stack.pop()];n.end=Math.min(text.length,start+line.length+1);n.closed=true;
+    }
+    start+=line.length+1;
+  }
+  return nodes;
+}
+function insertWidget(text,kind,selected) {
+  if(!["Label","TextBox","PasswordBox","Button","CheckBox","Row","Column"].includes(kind))throw Error("Неизвестный компонент");
+  const nodes=treeNodes(text);
+  const group=selected!==null && ["Column","Row","Grid","Canvas","ScrollArea"].includes(nodes[selected]?.kind) ?
+    nodes[selected] : nodes.find(n=>n.kind==="Column");
+  if(!group||!group.closed)throw Error("Закройте контейнер");
+  const close=text.lastIndexOf("}",group.end-1);
+  if(close<group.start || text.slice(close,group.end).trim()!=="}")throw Error("Разместите закрывающую скобку на отдельной строке");
+  const lineStart=text.lastIndexOf("\n",close-1)+1;
+  if(text.slice(lineStart,close).trim())throw Error("Разместите закрывающую скобку на отдельной строке");
+  const indent=(text.slice(lineStart,close).match(/^\s*/)||[""])[0]+"    ";
+  let name=kind.toLowerCase(),i=1;
+  while(new RegExp("\\b"+name+"\\b").test(text))name=kind.toLowerCase()+"_"+i++;
+  const node=kind==="Row"||kind==="Column"?kind+" {\n"+indent+"}":
+    kind==="Label"?`Label ${name} "Надпись"`:
+    kind==="Button"?`Button ${name} "Кнопка"`:
+    kind==="CheckBox"?`CheckBox ${name} "Флажок"`:`${kind} ${name} width=fill`;
+  return text.slice(0,lineStart)+indent+node+"\n"+text.slice(lineStart);
+}
+function removeWidget(text,index) {
+  const n=treeNodes(text)[index];
+  if(!n||n.kind==="Window"||!n.closed)throw Error("Нельзя удалить этот элемент");
+  return text.slice(0,n.start)+text.slice(n.end);
+}
+function moveWidget(text,index,delta) {
+  const nodes=treeNodes(text),n=nodes[index];
+  if(!n||n.kind==="Window"||!n.closed)throw Error("Нельзя переместить элемент");
+  const siblings=nodes.filter(x=>x.parent===n.parent),other=siblings[siblings.indexOf(n)+delta];
+  if(!other||!other.closed)throw Error("Нет соседнего элемента");
+  const a=n.start<other.start?n:other,b=a===n?other:n;
+  return text.slice(0,a.start)+text.slice(b.start,b.end)+text.slice(a.end,b.start)+text.slice(a.start,a.end)+text.slice(b.end);
 }
 function job(doc, target, id) {
   if (!["android","linux","windows"].includes(target)) throw Error("Неизвестная цель");
@@ -117,11 +162,11 @@ function completions(value, cursor, language) {
   const identifiers=value.match(/\b[A-Za-z_][A-Za-z_0-9]*\b/g)||[];
   return [...new Set([...words[language],...identifiers])].filter(w=>w.startsWith(prefix)&&w!==prefix).slice(0,8);
 }
-if (typeof module !== "undefined") module.exports = {initial,edit,outline,addWidget,job,zipFiles,projectFiles,highlight,completions};
+if (typeof module !== "undefined") module.exports = {initial,edit,outline,addWidget,job,zipFiles,projectFiles,highlight,completions,treeNodes,insertWidget,removeWidget,moveWidget};
 if (typeof document !== "undefined") {
   const el = id => document.getElementById(id);
   const key = "rui-mobile-v1";
-  let doc = structuredClone(initial), undo = [], redo = [], wasm = null, core = null;
+  let doc = structuredClone(initial), undo = [], redo = [], wasm = null, core = null, selected = null;
   const status = msg => {el("status").textContent=msg;};
   try {const saved=localStorage.getItem(key); if(saved) doc=validate(JSON.parse(saved));} catch(e) {status("Не удалось прочитать черновик: "+e.message);}
   function validate(d) {
@@ -132,7 +177,45 @@ if (typeof document !== "undefined") {
     try {localStorage.setItem(key,JSON.stringify(doc));status("Ревизия "+doc.revision+" сохранена на устройстве");}
     catch(e){status("Не удалось сохранить: "+e.message);}
     el("tree").textContent=outline(doc.rui);
+    const tree=el("nodes");tree.replaceChildren();
+    const nodes=treeNodes(doc.rui);
+    if(selected!==null&&!nodes[selected])selected=null;
+    nodes.forEach((n,i)=>{
+      let depth=0,p=n.parent;while(p!==null){depth++;p=nodes[p].parent;}
+      const b=document.createElement("button");b.textContent="　".repeat(depth)+n.kind;
+      b.setAttribute("aria-pressed",String(i===selected));
+      b.onclick=()=>{selected=i;save();};tree.append(b);
+    });
     el("list").textContent=doc.jobs.map(j=>j.target+" · ревизия "+j.revision+" · "+(j.status||"ожидает отправки")).join("\n");
+    preview();
+  }
+  function preview() {
+    if(core && core.diagnostic())return;
+    const nodes=treeNodes(doc.rui);
+    if(!nodes.length)return;
+    const host=el("preview"),elements=[];
+    host.replaceChildren();
+    nodes.forEach(n=>{
+      const line=doc.rui.slice(n.start,n.end).split("\n")[0];
+      const quoted=line.match(/"((?:\\.|[^"\\])*)"/);
+      const caption=quoted?quoted[1].replace(/\\"/g,'"'):"";
+      let item;
+      if(["Window","Column","Row","Grid","Canvas","ScrollArea"].includes(n.kind)) {
+        item=document.createElement("div");item.className="preview-group "+(n.kind==="Row"||n.kind==="Grid"?"row":"column");
+        const gap=line.match(/gap=(\d+)/),padding=line.match(/padding=(\d+)/);
+        if(gap)item.style.gap=Math.min(Number(gap[1]),128)+"px";
+        if(padding)item.style.padding=Math.min(Number(padding[1]),128)+"px";
+      } else if(n.kind==="Button") {
+        item=document.createElement("button");item.textContent=caption||"Кнопка";
+      } else if(["TextBox","PasswordBox","CheckBox","Slider"].includes(n.kind)) {
+        item=document.createElement("input");
+        item.type=({TextBox:"text",PasswordBox:"password",CheckBox:"checkbox",Slider:"range"})[n.kind];
+        const placeholder=line.match(/placeholder="([^"]*)"/);
+        if(placeholder)item.placeholder=placeholder[1];
+      } else {item=document.createElement("span");item.textContent=caption||n.kind;}
+      elements.push(item);
+      (n.parent===null?host:elements[n.parent]).append(item);
+    });
   }
   function resetCore() {
     if(core)core.free();
@@ -191,8 +274,16 @@ if (typeof document !== "undefined") {
   el("redo").onclick=()=>{if(redo.length){undo.push(doc);const next=redo.pop();doc={...next,revision:doc.revision+1,jobs:doc.jobs};render();}};
   for(const kind of ["Label","TextBox","PasswordBox","Button","CheckBox","Row","Column"]) {
     const b=document.createElement("button");b.textContent="+ "+kind;
-    b.onclick=()=>{try{change("rui",addWidget(doc.rui,kind));render();}catch(e){status(e.message);}};
+    b.onclick=()=>{try{change("rui",insertWidget(doc.rui,kind,selected));render();}catch(e){status(e.message);}};
     el("palette").append(b);
+  }
+  el("deleteNode").onclick=()=>{try{
+    change("rui",removeWidget(doc.rui,selected));selected=null;render();
+  }catch(e){status(e.message);}};
+  for(const [id,delta] of [["upNode",-1],["downNode",1]]) {
+    el(id).onclick=()=>{try{
+      change("rui",moveWidget(doc.rui,selected,delta));selected=null;render();
+    }catch(e){status(e.message);}};
   }
   function download(name,data) {
     const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:"application/json"}));

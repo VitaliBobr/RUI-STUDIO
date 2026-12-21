@@ -69,8 +69,8 @@ function authorized(req) {
 function json(res,code,data) {
   res.writeHead(code,{"Content-Type":"application/json","Cache-Control":"no-store"});res.end(JSON.stringify(data));
 }
-const files={"/":"index.html","/index.html":"index.html","/app.js":"app.js","/sw.js":"sw.js","/manifest.webmanifest":"manifest.webmanifest","/wasm/rui_mobile_core.js":"wasm/rui_mobile_core.js","/wasm/rui_mobile_core_bg.wasm":"wasm/rui_mobile_core_bg.wasm"};
-const mime={".html":"text/html; charset=utf-8",".js":"text/javascript; charset=utf-8",".webmanifest":"application/manifest+json",".wasm":"application/wasm"};
+const files={"/":"index.html","/index.html":"index.html","/app.js":"app.js","/sw.js":"sw.js","/manifest.webmanifest":"manifest.webmanifest","/icon.svg":"icon.svg","/wasm/rui_mobile_core.js":"wasm/rui_mobile_core.js","/wasm/rui_mobile_core_bg.wasm":"wasm/rui_mobile_core_bg.wasm"};
+const mime={".html":"text/html; charset=utf-8",".js":"text/javascript; charset=utf-8",".webmanifest":"application/manifest+json",".wasm":"application/wasm",".svg":"image/svg+xml"};
 const server=http.createServer(async(req,res)=>{
   try {
     const url=new URL(req.url,"http://localhost");
@@ -145,4 +145,7 @@ const server=http.createServer(async(req,res)=>{
     json(res,404,{error:"Not found"});
   } catch(e) {if(!res.headersSent)json(res,400,{error:e.message});else res.destroy();}
 });
-server.listen(Number(process.env.RUI_BUILD_PORT||8765),"127.0.0.1",()=>runNext());
+server.listen(Number(process.env.RUI_BUILD_PORT||8765),"127.0.0.1",()=>{
+  console.log("RUI Mobile: http://127.0.0.1:"+server.address().port);
+  runNext();
+});

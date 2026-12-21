@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const {initial,edit,outline,addWidget,job,zipFiles,projectFiles,highlight,completions} = require("./app.js");
+const {initial,edit,outline,addWidget,job,zipFiles,projectFiles,highlight,completions,treeNodes,insertWidget,removeWidget,moveWidget} = require("./app.js");
 test("revision conflicts preserve document",()=>{
   const next=edit(initial,"rui","changed",0);
   assert.equal(next.revision,1);
@@ -18,7 +18,18 @@ test("completion uses language vocabulary and document names",()=>{
 });
 test("widget insertion keeps the document structure",()=>{
   const next=addWidget(initial.rui,"Row");
-  assert.match(next,/Row \{\}/);assert.match(outline(next),/Row/);
+  assert.match(next,/Row \{/);assert.match(outline(next),/Row/);
+});
+test("groups are editable and deletable with their children",()=>{
+  const withRow=insertWidget(initial.rui,"Row",1);
+  const row=treeNodes(withRow).findIndex(n=>n.kind==="Row");
+  const nested=insertWidget(withRow,"Button",row);
+  const nodes=treeNodes(nested), index=nodes.findIndex(n=>n.kind==="Row");
+  assert.equal(nodes[index+1].parent,index);
+  assert.equal(removeWidget(nested,index),initial.rui);
+  const moved=moveWidget(nested,index,-1);
+  assert.notEqual(moved,nested);
+  assert.equal(treeNodes(moved).filter(n=>n.kind==="Row").length,1);
 });
 test("outline ignores strings and comments",()=>{
   assert.equal(outline('Window X { Column { Label "Button" // Row\n Button } }'),"Window\n  Column\n    Label\n    Button");
