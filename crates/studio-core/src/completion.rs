@@ -156,6 +156,58 @@ fn lex(mut s: &str, rust: bool) -> Vec<Token<'_>> {
     tokens
 }
 
+/// Language-aware spans for the editor. Unstyled text stays in the source buffer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Highlight {
+    Comment,
+    String,
+    Value,
+    Keyword,
+    Type,
+    Property,
+    Event,
+}
+
+const PROPERTIES: &str = "title text placeholder width height padding gap columns checked value";
+const TYPES: &str = "Form State ClickEvent ChangeEvent SubmitEvent ChangeValue bool char str usize isize u8 u16 u32 u64 u128 i8 i16 i32 i64 i128 f32 f64";
+
+fn style(token: Token<'_>, rust: bool) -> Option<Highlight> {
+    use Highlight::*;
+    match token.class {
+        Class::Comment => return Some(Comment),
+        Class::Literal => return Some(String),
+        Class::Symbol if !rust && token.text == "->" => return Some(Event),
+        Class::Symbol => return None,
+        Class::Word => {}
+    }
+    let word = token.text;
+    if word.starts_with(|c: char| c.is_ascii_digit()) || matches!(word, "true" | "false") {
+        return Some(Value);
+    }
+    let listed = |list: &str| list.split_ascii_whitespace().any(|item| item == word);
+    if rust {
+        if PRELUDE.contains(&word) || listed(TYPES) || word == "Self" {
+            return Some(Type);
+        }
+        return listed(KEYWORDS).then_some(Keyword);
+    }
+    if TAGS.contains(&word) || matches!(word, "Window" | "CheckBox") {
+        return Some(Type);
+    }
+    match word {
+        "on_click" | "on_change" | "on_submit" => Some(Event),
+        "auto" | "fill" => Some(Value),
+        _ => listed(PROPERTIES).then_some(Property),
+    }
+}
+
+pub fn highlights(source: &str, rust: bool) -> impl Iterator<Item = (Range<usize>, Highlight)> {
+    lex(source, rust).into_iter().filter_map(move |token| {
+        let color = style(token, rust)?;
+        Some((token.start..token.end, color))
+    })
+}
+
 fn raw_string(s: &str) -> Option<(usize, bool)> {
     let tail = s
         .strip_prefix("br")
@@ -1142,5 +1194,31 @@ mod tests {
         );
         assert_eq!(text, "self.ui.enabled.set_checked()");
         Ok(())
+    }
+
+    #[test]
+    fn styles_follow_the_buffer_language() {
+        use Highlight::*;
+        let source = "Grid CheckBox width=fill on_change=edited match u64";
+        let colors = |rust| highlights(source, rust).map(|(_, c)| c).collect::<Vec<_>>();
+        assert_eq!(colors(false), [Type, Type, Property, Value, Event]);
+        assert_eq!(colors(true), [Keyword, Type]);
+    }
+
+    #[test]
+    fn styles_preserve_literal_and_comment_boundaries() {
+        let source = "я r#\"// fn\"# /* a /* b */ c */ 'ж' // конец";
+        let spans: Vec<_> = highlights(source, true)
+            .map(|(range, color)| (source.get(range), color))
+            .collect();
+        assert_eq!(
+            spans,
+            [
+                (Some("r#\"// fn\"#"), Highlight::String),
+                (Some("/* a /* b */ c */"), Highlight::Comment),
+                (Some("'ж'"), Highlight::String),
+                (Some("// конец"), Highlight::Comment),
+            ]
+        );
     }
 }
