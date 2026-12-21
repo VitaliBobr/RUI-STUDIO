@@ -827,7 +827,10 @@ fn rui_candidates(prefix: &[Token<'_>], source: &str, start: usize, rust: &str) 
         _ => &[],
     };
     let mut props = props.to_vec();
-    let group = matches!(tag, "Column" | "Row" | "Grid" | "ScrollArea" | "Canvas" | "Window");
+    let group = matches!(
+        tag,
+        "Column" | "Row" | "Grid" | "ScrollArea" | "Canvas" | "Window"
+    );
     if !props.is_empty() && !group {
         props.extend(["enabled", "visible"]);
         if canvas {

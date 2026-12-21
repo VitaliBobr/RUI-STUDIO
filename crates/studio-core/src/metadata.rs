@@ -73,9 +73,10 @@ impl Ids {
         }
         let selected = ids.selected.and_then(|i| ids.entries.get(i)).cloned();
         ids.sync(plan, false);
-        ids.selected = ids.entries.iter().position(|e| {
-            selected.as_ref().is_some_and(|s| e.0 == s.0)
-        });
+        ids.selected = ids
+            .entries
+            .iter()
+            .position(|e| selected.as_ref().is_some_and(|s| e.0 == s.0));
         Some(ids)
     }
 
@@ -87,12 +88,18 @@ impl Ids {
         for (node, path) in plan.children.iter().zip(locations) {
             let kind = node.kind.name();
             let name = node.name.as_deref().unwrap_or("-");
-            let found = old.iter().position(|e| {
-                e.1 == kind && e.2 == name && (name != "-" || e.3 == path)
-            });
+            let found = old
+                .iter()
+                .position(|e| e.1 == kind && e.2 == name && (name != "-" || e.3 == path));
             let index = found.or_else(|| {
                 old.iter().position(|e| {
-                    rename && e.1 == kind && e.3 == path && !plan.children.iter().any(|n| n.name.as_deref() == Some(e.2.as_str()))
+                    rename
+                        && e.1 == kind
+                        && e.3 == path
+                        && !plan
+                            .children
+                            .iter()
+                            .any(|n| n.name.as_deref() == Some(e.2.as_str()))
                 })
             });
             let id = index.map_or_else(uuid, |i| old.remove(i).0);
@@ -100,13 +107,24 @@ impl Ids {
         }
     }
 
-    pub fn save(&self, path: &Path, old: Option<&str>, selection: Option<usize>) -> io::Result<String> {
-        let selected = selection.and_then(|i| self.entries.get(i)).map_or("-", |e| e.0.as_str());
+    pub fn save(
+        &self,
+        path: &Path,
+        old: Option<&str>,
+        selection: Option<usize>,
+    ) -> io::Result<String> {
+        let selected = selection
+            .and_then(|i| self.entries.get(i))
+            .map_or("-", |e| e.0.as_str());
         let mut text = format!("RUI-META-1 {} {selected}\n", self.form);
         for (id, kind, name, path) in &self.entries {
             text.push_str(&format!("{id} {kind} {name} {path} 0\n"));
         }
-        files::install_pair(&[files::Change { path, old, text: &text }])?;
+        files::install_pair(&[files::Change {
+            path,
+            old,
+            text: &text,
+        }])?;
         Ok(text)
     }
 }

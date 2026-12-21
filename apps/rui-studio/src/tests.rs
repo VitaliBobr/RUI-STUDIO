@@ -928,6 +928,13 @@ fn canvas_move_resize_and_undo() -> Result<(), Box<dyn std::error::Error>> {
     drag(&mut h, grip, grip + vec2(20., 12.));
     let resized = moved.replace("120,44", "140,56");
     assert_eq!(h.state().doc.current.source, resized);
+    let left = h.get_by_label("Move me").rect().left_center();
+    drag(&mut h, left, left + vec2(10., 0.));
+    let narrower = resized.replace("62,64", "72,64").replace("140,56", "130,56");
+    assert_eq!(h.state().doc.current.source, narrower);
+    h.get_by_label("Отменить").click();
+    h.run();
+    assert_eq!(h.state().doc.current.source, resized);
     h.get_by_label("Отменить").click();
     h.run();
     assert_eq!(h.state().doc.current.source, moved);

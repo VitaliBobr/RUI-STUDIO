@@ -273,6 +273,10 @@ fn metadata_survives_rename_and_reopen() -> io::Result<()> {
     let mut reopened = Document::open(&path, "")?;
     reopened.save()?;
     assert_eq!(fs::read_to_string(&meta)?, renamed);
+    fs::write(&meta, "external")?;
+    reopened.save()?;
+    assert!(reopened.metadata_warning.is_some());
+    assert_eq!(fs::read_to_string(&meta)?, "external");
     fs::remove_file(meta)?;
     Document::open(path, "")?.validate()
 }

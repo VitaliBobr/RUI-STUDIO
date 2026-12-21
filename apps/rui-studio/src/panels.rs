@@ -335,27 +335,29 @@ pub(super) fn inspector(
                 ui.checkbox(&mut n.enabled, "Доступен");
             });
             if matches!(n.kind, Kind::Label | Kind::Button) {
-                ui.horizontal(|ui| {
-                    ui.label("Шрифт");
-                    let size = n.font_size.unwrap_or(16);
-                    let mut value = size;
-                    if ui
-                        .add(egui::DragValue::new(&mut value).range(1..=96))
-                        .accessible_name("Размер шрифта")
-                        .changed()
-                    {
-                        n.font_size = Some(value);
+                ui.collapsing("Оформление", |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label("Шрифт");
+                        let default = if n.kind == Kind::Button { 15 } else { 16 };
+                        let mut value = n.font_size.unwrap_or(default);
+                        if ui
+                            .add(egui::DragValue::new(&mut value).range(1..=96))
+                            .accessible_name("Размер шрифта")
+                            .changed()
+                        {
+                            n.font_size = Some(value);
+                        }
+                    });
+                    tint(
+                        ui,
+                        "Текст",
+                        &mut n.color,
+                        if n.kind == Kind::Button { WHITE } else { INK },
+                    );
+                    if n.kind == Kind::Button {
+                        tint(ui, "Фон", &mut n.background, BLUE);
                     }
                 });
-                tint(
-                    ui,
-                    "Текст",
-                    &mut n.color,
-                    if n.kind == Kind::Button { WHITE } else { INK },
-                );
-                if n.kind == Kind::Button {
-                    tint(ui, "Фон", &mut n.background, BLUE);
-                }
             }
             if n.canvas {
                 ui.label("Положение в Canvas");
@@ -559,12 +561,14 @@ fn image_input(ui: &mut Ui, hex: &mut String) {
 fn tint(ui: &mut Ui, label: &str, value: &mut Option<u32>, default: C) {
     ui.horizontal(|ui| {
         ui.label(label);
-        let mut color = value.map_or(default, |rgb| {
+        let color = value.map_or(default, |rgb| {
             let [_, r, g, b] = rgb.to_be_bytes();
             C::from_rgb(r, g, b)
         });
-        if ui.color_edit_button_srgba(&mut color).changed() {
-            *value = Some(u32::from_be_bytes([0, color.r(), color.g(), color.b()]));
+        let mut rgb = [color.r(), color.g(), color.b()];
+        if ui.color_edit_button_srgb(&mut rgb).changed() {
+            let [r, g, b] = rgb;
+            *value = Some(u32::from_be_bytes([0, r, g, b]));
         }
         if ui.small_button("Сброс").clicked() {
             *value = None;
