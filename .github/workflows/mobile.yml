@@ -1,0 +1,103 @@
+name: RUI Mobile
+on:
+  push:
+    branches: [main, "dev5/**"]
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  isolated-worker:
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [linux, windows, android]
+    env:
+      TARGET: ${{ matrix.target }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: android-actions/setup-android@v3
+        if: matrix.target == 'android'
+        with:
+          packages: "platforms;android-35 build-tools;35.0.0 ndk;27.2.12479018"
+      - name: Build offline worker image
+        run: |
+          tag=dev5
+          if [ "$TARGET" != linux ]; then tag="dev5-$TARGET"; fi
+          docker build --build-arg TARGET="$TARGET" -f mobile/worker/Dockerfile -t "rui-studio-worker:$tag" mobile
+      - name: Verify isolated device build
+        run: node mobile/worker/smoke.js "$TARGET"
+  mobile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: node --test mobile/*.test.js mobile/android/acceptance.test.js
+      - name: Build CodeMirror editor
+        run: |
+          npm ci --prefix mobile/editor
+          npm run --prefix mobile/editor build
+      - name: Test and build document core
+        run: |
+          cargo test --manifest-path mobile/wasm-core/Cargo.toml
+          sh mobile/build-wasm.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: rui-mobile-wasm
+          path: mobile/wasm/
+          if-no-files-found: error
+      - name: Smoke test mobile browser and offline reload
+        run: |
+          npm install --prefix "$RUNNER_TEMP/rui-browser" playwright-core@1.55.0
+          NODE_PATH="$RUNNER_TEMP/rui-browser/node_modules" CHROME_PATH="$(command -v google-chrome)" node mobile/ui-smoke.cjs
+      - name: Check exported Rust project
+        run: |
+          node mobile/export-check.js "$RUNNER_TEMP/rui-export"
+          cargo check --manifest-path "$RUNNER_TEMP/rui-export/Cargo.toml"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "platforms;android-35 build-tools;35.0.0 ndk;27.2.12479018"
+      - name: Configure Maven mirror for Android CI
+        run: |
+          mkdir -p "$GRADLE_USER_HOME/init.d"
+          cp mobile/ci-maven-mirror.gradle "$GRADLE_USER_HOME/init.d/rui-mirror.gradle"
+      - name: Build Android editor APK
+        run: |
+          gradle -p mobile/android :app:assembleDebug :app:lintDebug
+      - name: Build generated Rust application through server
+        run: |
+          rustup target add aarch64-linux-android
+          export RUI_ANDROID_LINKER="$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
+          node mobile/android-build-check.js "$RUNNER_TEMP/generated-arm64.apk"
+          rustup target add x86_64-linux-android
+          export RUI_ANDROID_ABI=x86_64
+          export RUI_ANDROID_LINKER="$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android26-clang"
+          node mobile/android-build-check.js "$RUNNER_TEMP/generated-rui.apk"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: rui-mobile-android-debug
+          path: mobile/android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+      - name: Enable emulator acceleration
+        run: sudo chmod 666 /dev/kvm
+      - name: Verify Android WebView and offline editor
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: sh mobile/android/smoke.sh

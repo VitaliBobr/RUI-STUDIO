@@ -1,0 +1,14 @@
+[package]
+name = "rui-mobile-core"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+rui-compiler = { path = "../../crates/rui-compiler" }
+wasm-bindgen = "=0.2.100"
