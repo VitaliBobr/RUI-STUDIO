@@ -850,30 +850,19 @@ fn completion_screenshots() -> Result<(), Box<dyn std::error::Error>> {
     let doc = Document::open(output.join("Visual.rui"), TEMPLATE)?;
     let mut h = harness(doc);
 
-    h.state_mut().tab = Tab::Rust;
-    h.state_mut().doc.edit_rust(
-        "impl Form {\n    fn greet(&mut self) {\n        let username = self.ui.username.text();\n        self.ui.result.set_".into(),
-    );
     h.run();
-    h.get_by_label("Код обработчиков Rust").click();
-    h.run();
-    h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::End);
-    h.run();
-    h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::Space);
-    h.run();
-    h.render()?.save(output.join("rust-completion.png"))?;
+    h.render()?.save(output.join("designer.png"))?;
 
     h.state_mut().tab = Tab::Source;
-    h.state_mut().doc.edit_source(
-        "Window Visual \"Проверка подсказок\" {\n    Column padding=12 {\n        TextBox username"
-            .into(),
-    );
+    h.state_mut()
+        .doc
+        .edit_source("Window Visual \"Проверка подсказок\"\n    TextBox username\n        ".into());
     h.run();
     h.get_by_label("Текст разметки RUI").click();
     h.run();
     h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::End);
     h.run();
-    h.event(egui::Event::Text(" on_".into()));
+    h.event(egui::Event::Text("On".into()));
     h.run();
     h.render()?.save(output.join("rui-completion.png"))?;
 
