@@ -3,11 +3,26 @@ set -eu
 adb install -r mobile/android/app/build/outputs/apk/debug/app-debug.apk
 adb logcat -c
 adb shell am start -n org.ruistudio.mobile/.MainActivity --ez rui_smoke true
+editor_ok=0
 for i in $(seq 1 90); do
     if adb logcat -d -s RUI_SMOKE:I '*:S' | grep -q RUI_SMOKE_OK; then
-        exit 0
+        editor_ok=1
+        break
     fi
     sleep 2
 done
-adb logcat -d -s RUI_SMOKE:I '*:S'
+if [ "$editor_ok" -ne 1 ]; then
+    adb logcat -d -s RUI_SMOKE:I '*:S'
+    exit 1
+fi
+adb install -r "$RUNNER_TEMP/generated-rui.apk"
+adb shell am start -n org.ruistudio.generated.greeting/android.app.NativeActivity
+for i in $(seq 1 30); do
+    if adb shell dumpsys window | grep -q 'mCurrentFocus.*org.ruistudio.generated.greeting'; then
+        sleep 3
+        adb shell pidof org.ruistudio.generated.greeting >/dev/null && exit 0
+    fi
+    sleep 2
+done
+adb logcat -d -s AndroidRuntime:E '*:S'
 exit 1

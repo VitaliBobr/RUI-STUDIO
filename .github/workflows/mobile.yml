@@ -45,10 +45,19 @@ jobs:
           gradle-version: "8.9"
       - uses: android-actions/setup-android@v3
         with:
-          packages: "platforms;android-35 build-tools;35.0.0"
+          packages: "platforms;android-35 build-tools;35.0.0 ndk;27.2.12479018"
       - name: Build Android editor APK
         run: |
           gradle -p mobile/android :app:assembleDebug :app:lintDebug
+      - name: Build generated Rust application through server
+        run: |
+          rustup target add aarch64-linux-android
+          export RUI_ANDROID_LINKER="$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
+          node mobile/android-build-check.js "$RUNNER_TEMP/generated-arm64.apk"
+          rustup target add x86_64-linux-android
+          export RUI_ANDROID_ABI=x86_64
+          export RUI_ANDROID_LINKER="$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android26-clang"
+          node mobile/android-build-check.js "$RUNNER_TEMP/generated-rui.apk"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: rui-mobile-android-debug

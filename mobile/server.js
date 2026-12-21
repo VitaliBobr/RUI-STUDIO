@@ -4,13 +4,16 @@ const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const {spawn} = require("node:child_process");
-const {projectFiles} = require("./app.js");
+const {projectFiles,androidProjectFiles} = require("./app.js");
 const {Analyzer} = require("./analyzer.js");
 const token = process.env.RUI_BUILD_TOKEN;
 if (!token || token.length < 24) throw Error("Set RUI_BUILD_TOKEN to a random secret of at least 24 characters");
 const root = path.resolve(process.env.RUI_BUILD_DIR || "./rui-builds");
 fs.mkdirSync(root,{recursive:true});
-const targets = {linux:"x86_64-unknown-linux-gnu",windows:"x86_64-pc-windows-gnu"};
+const targets = {linux:"x86_64-unknown-linux-gnu",windows:"x86_64-pc-windows-gnu",android:"aarch64-linux-android"};
+const androidAbis={"arm64-v8a":"aarch64-linux-android","x86_64":"x86_64-linux-android"};
+const androidAbi=process.env.RUI_ANDROID_ABI||"arm64-v8a";
+if(!Object.hasOwn(androidAbis,androidAbi))throw Error("Unsupported RUI_ANDROID_ABI");
 const jobs = new Map(), queue = [];
 const analyzers=new Map();
 const analysisRoot=path.join(root,".analysis");
@@ -43,23 +46,47 @@ function runNext() {
   const j=queue.shift(), dir=path.join(root,j.id), src=path.join(dir,"project");
   j.status="running";save(j);
   const log=fs.createWriteStream(path.join(dir,"build.log"));
-  const target=targets[j.target];
-  const child=spawn("cargo",["build","--release","--target",target],{cwd:src,stdio:["ignore","pipe","pipe"],shell:false});
+  const target=j.target==="android"?androidAbis[androidAbi]:targets[j.target];
   let written=0;
   const append=b=>{if(written<1048576){const part=b.subarray(0,1048576-written);log.write(part);written+=part.length;}};
-  child.stdout.on("data",append);child.stderr.on("data",append);
-  child.on("error",e=>append(Buffer.from(e.message)));
-  child.on("close",code=>{
+  function run(command,args,env,done) {
+    const child=spawn(command,args,{cwd:src,env,stdio:["ignore","pipe","pipe"],shell:false});
+    child.stdout.on("data",append);child.stderr.on("data",append);
+    child.on("error",e=>append(Buffer.from(e.message)));
+    child.on("close",done);
+  }
+  function finish(code) {
     log.end();
-    const binary=path.join(src,"target",target,"release",j.target==="windows"?"rui-mobile-app.exe":"rui-mobile-app");
+    const binary=j.target==="android" ? path.join(src,"android/app/build/outputs/apk/debug/app-debug.apk") :
+      path.join(src,"target",target,"release",j.target==="windows"?"rui-mobile-app.exe":"rui-mobile-app");
     j.status=code===0&&fs.existsSync(binary)?"succeeded":"failed";
-    if(j.status==="succeeded") {
-      const artifact=path.join(dir,j.target==="windows"?"app.exe":"app");
-      fs.copyFileSync(binary,artifact);
-      j.sha256=crypto.createHash("sha256").update(fs.readFileSync(artifact)).digest("hex");
-    }
+    try {
+      if(j.status==="succeeded") {
+        const artifact=path.join(dir,j.target==="android"?"app.apk":j.target==="windows"?"app.exe":"app");
+        fs.copyFileSync(binary,artifact);
+        j.sha256=crypto.createHash("sha256").update(fs.readFileSync(artifact)).digest("hex");
+      }
+    } catch {j.status="failed";}
     save(j);busy=false;runNext();
-  });
+  }
+  if(j.target==="android") {
+    const linker=process.env.RUI_ANDROID_LINKER;
+    if(!linker) {append(Buffer.from("RUI_ANDROID_LINKER is not configured"));finish(1);return;}
+    const key=target.replace(/-/g,"_");
+    const env={...process.env,["CARGO_TARGET_"+key.toUpperCase()+"_LINKER"]:linker,["CC_"+key]:linker,
+      ["CARGO_TARGET_"+key.toUpperCase()+"_RUSTFLAGS"]:"-C link-arg=-Wl,-z,max-page-size=16384"};
+    run("cargo",["build","--release","--target",target,"--lib"],env,code=>{
+      if(code!==0){finish(code);return;}
+      try {
+        const dest=path.join(src,"android/app/src/main/jniLibs",androidAbi);
+        fs.mkdirSync(dest,{recursive:true});
+        fs.copyFileSync(path.join(src,"target",target,"release/librui_android_app.so"),path.join(dest,"librui_android_app.so"));
+      } catch(e) {append(Buffer.from(e.message));finish(1);return;}
+      run(process.env.RUI_GRADLE||"gradle",["-p","android",":app:assembleDebug"],process.env,finish);
+    });
+  } else {
+    run("cargo",["build","--release","--target",target],process.env,finish);
+  }
 }
 function authorized(req) {
   const supplied=Buffer.from(req.headers.authorization||"");
@@ -118,6 +145,8 @@ const server=http.createServer(async(req,res)=>{
         size+=chunk.length;if(size>1100000)return json(res,413,{error:"Too large"});chunks.push(chunk);
       }
       const j=JSON.parse(Buffer.concat(chunks).toString());
+      if(j.target==="android"&&!process.env.RUI_ANDROID_LINKER)
+        return json(res,503,{error:"Настройте RUI_ANDROID_LINKER для сборки APK"});
       if(!safeId(j.id)||!Object.hasOwn(targets,j.target)||j.profile!=="release"||
         !Number.isSafeInteger(j.revision)||j.revision<0||
         typeof j.rui!=="string"||typeof j.rust!=="string"||j.rui.length>262144||j.rust.length>262144)
@@ -130,7 +159,7 @@ const server=http.createServer(async(req,res)=>{
       if(queue.length>=8)return json(res,429,{error:"Queue full"});
       const dir=path.join(root,j.id),src=path.join(dir,"project");
       fs.mkdirSync(dir);
-      for(const [name,value] of Object.entries(projectFiles(j))) {
+      for(const [name,value] of Object.entries(j.target==="android"?androidProjectFiles(j):projectFiles(j))) {
         const file=path.join(src,name);fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,value);
       }
       const state={id:j.id,revision:j.revision,target:j.target,status:"queued",fingerprint};
@@ -148,7 +177,7 @@ const server=http.createServer(async(req,res)=>{
         return json(res,200,{text:data.subarray(offset).toString("utf8"),offset:data.length});
       }
       if(j.status!=="succeeded")return json(res,409,{error:"Artifact unavailable"});
-      const file=path.join(dir,j.target==="windows"?"app.exe":"app");
+      const file=path.join(dir,j.target==="android"?"app.apk":j.target==="windows"?"app.exe":"app");
       res.writeHead(200,{"Content-Type":"application/octet-stream","Cache-Control":"no-store"});
       fs.createReadStream(file).pipe(res);return;
     }

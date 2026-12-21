@@ -19,6 +19,9 @@ import android.widget.Toast;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -27,7 +30,10 @@ public final class MainActivity extends Activity {
     private static final int OPEN = 10, SAVE = 11;
     private WebView web;
     private ValueCallback<Uri[]> chooser;
-    private byte[] pendingSave;
+    private File pendingSave, staging;
+    private FileOutputStream stagingStream;
+    private String saveName, saveMime;
+    private long stagingSize;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -114,20 +120,44 @@ public final class MainActivity extends Activity {
             new HashMap<>(), new ByteArrayInputStream(new byte[0]));
     }
     public final class FilesBridge {
-        @JavascriptInterface public void saveFile(String name, String base64, String mime) {
-            if (name == null || !name.matches("[a-zA-Z0-9_.-]{1,100}") || base64 == null || base64.length() > 12000000) return;
-            final byte[] bytes;
-            try { bytes = Base64.decode(base64, Base64.DEFAULT); } catch (Exception e) { return; }
+        @JavascriptInterface public synchronized boolean beginFile(String name, String mime) {
+            if (name == null || !name.matches("[a-zA-Z0-9_.-]{1,100}") || staging != null || pendingSave != null) return false;
+            try {
+                staging = File.createTempFile("rui-export-", ".tmp", getCacheDir());
+                stagingStream = new FileOutputStream(staging);
+                saveName = name; saveMime = mime; stagingSize = 0;
+                return true;
+            } catch (Exception e) { abortFile(); return false; }
+        }
+        @JavascriptInterface public synchronized boolean appendFile(String base64) {
+            if (stagingStream == null || base64 == null || base64.length() > 270000) return false;
+            try {
+                byte[] bytes = Base64.decode(base64, Base64.DEFAULT);
+                if (stagingSize + bytes.length > 268435456L) return false;
+                stagingStream.write(bytes); stagingSize += bytes.length; return true;
+            } catch (Exception e) { return false; }
+        }
+        @JavascriptInterface public synchronized void abortFile() {
+            try { if (stagingStream != null) stagingStream.close(); } catch (Exception ignored) {}
+            stagingStream = null;
+            if (staging != null) staging.delete();
+            staging = null;
+        }
+        @JavascriptInterface public synchronized void finishFile() {
+            if (staging == null || stagingStream == null) return;
+            try { stagingStream.close(); } catch (Exception e) { abortFile(); return; }
+            stagingStream = null;
+            pendingSave = staging; staging = null;
+            final String name = saveName, mime = saveMime;
             runOnUiThread(() -> {
-                if (pendingSave != null) return;
-                pendingSave = bytes;
                 Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
                 intent.addCategory(Intent.CATEGORY_OPENABLE);
                 intent.setType("application/zip".equals(mime) ? "application/zip" :
-                    "application/json".equals(mime) ? "application/json" : "application/octet-stream");
+                    "application/json".equals(mime) ? "application/json" :
+                    name.endsWith(".apk") ? "application/vnd.android.package-archive" : "application/octet-stream");
                 intent.putExtra(Intent.EXTRA_TITLE, name);
                 try { startActivityForResult(intent, SAVE); }
-                catch (Exception e) { pendingSave = null; toast("Не удалось открыть сохранение"); }
+                catch (Exception e) { if (pendingSave != null) pendingSave.delete(); pendingSave = null; toast("Не удалось открыть сохранение"); }
             });
         }
     }
@@ -139,16 +169,22 @@ public final class MainActivity extends Activity {
             chooser = null;
         }
         if (request == SAVE) {
-            byte[] bytes = pendingSave; pendingSave = null;
-            if (result == RESULT_OK && data != null && data.getData() != null && bytes != null) {
-                try (OutputStream out = getContentResolver().openOutputStream(data.getData())) {
+            File file = pendingSave; pendingSave = null;
+            if (result == RESULT_OK && data != null && data.getData() != null && file != null) {
+                try (OutputStream out = getContentResolver().openOutputStream(data.getData());
+                     InputStream in = new FileInputStream(file)) {
                     if (out == null) throw new IllegalStateException();
-                    out.write(bytes); toast("Файл сохранён");
+                    byte[] buffer = new byte[65536]; int count;
+                    while ((count = in.read(buffer)) != -1) out.write(buffer, 0, count);
+                    toast("Файл сохранён");
                 } catch (Exception e) { toast("Не удалось сохранить файл"); }
             }
+            if (file != null) file.delete();
         }
     }
     @Override protected void onDestroy() {
+        new FilesBridge().abortFile();
+        if (pendingSave != null) { pendingSave.delete(); pendingSave = null; }
         if (chooser != null) { chooser.onReceiveValue(null); chooser = null; }
         if (web != null) { web.removeJavascriptInterface("RuiAndroid"); web.destroy(); }
         super.onDestroy();

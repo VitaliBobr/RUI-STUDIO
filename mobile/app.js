@@ -56,6 +56,87 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 `
   };
 }
+function androidProjectFiles(doc) {
+  const files=projectFiles(doc);
+  const appId=(doc.rui.match(/\bWindow\s+([A-Za-z][A-Za-z0-9_]*)/)?.[1]||"app").toLowerCase();
+  files["Cargo.toml"]=files["Cargo.toml"]
+    .replace('eframe={version="=0.38.1",features=["wgpu"]}\n','')+
+    `\n[lib]
+name="rui_android_app"
+crate-type=["cdylib"]
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+eframe={version="=0.38.1",features=["wgpu"]}
+
+[target.'cfg(target_os = "android")'.dependencies]
+eframe={version="=0.38.1",default-features=false,features=["default_fonts","glow","android-native-activity"]}
+winit={version="=0.30.13",default-features=false,features=["android-native-activity"]}
+`;
+  files["src/lib.rs"]=`#[cfg(target_os = "android")]
+mod greeting;
+
+#[cfg(target_os = "android")]
+struct App { form: greeting::Form, events: rui_runtime::Pending }
+
+#[cfg(target_os = "android")]
+impl eframe::App for App {
+    fn logic(&mut self, _: &egui::Context, _: &mut eframe::Frame) {
+        if !self.events.is_empty() {
+            self.form.__rui_commit(std::mem::take(&mut self.events));
+        }
+    }
+    fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
+        egui::Panel::top("android_status_bar").show(ui, |ui| { ui.set_height(32.0); });
+        egui::CentralPanel::default().show(ui, |ui| {
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                rui_egui::column(ui, &self.form.plan, &self.form.ui, &self.form.anonymous,
+                    &mut self.events, rui_egui::Mode::Live);
+            });
+        });
+    }
+}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+fn android_main(app: winit::platform::android::activity::AndroidApp) {
+    let options = eframe::NativeOptions { android_app: Some(app), ..Default::default() };
+    eframe::run_native("RUI", options, Box::new(|cc| {
+        rui_egui::configure(&cc.egui_ctx);
+        Ok(Box::new(App { form: greeting::Form::__rui_new(Default::default()), events: Default::default() }))
+    })).expect("Android renderer");
+}
+`;
+  files["android/settings.gradle"]=`pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+dependencyResolutionManagement { repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS); repositories { google(); mavenCentral() } }
+rootProject.name = "RuiGenerated"
+include(":app")
+`;
+  files["android/build.gradle"]='plugins { id "com.android.application" version "8.7.3" apply false }\n';
+  files["android/app/build.gradle"]=`plugins { id "com.android.application" }
+android {
+    namespace "org.ruistudio.generated"
+    compileSdk 35
+    defaultConfig {
+        applicationId "org.ruistudio.generated.${appId}"
+        minSdk 26
+        targetSdk 34
+        versionCode 1
+        versionName "1.0"
+    }
+}
+`;
+  files["android/app/src/main/AndroidManifest.xml"]=`<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application android:label="RUI" android:hasCode="false" android:allowBackup="false" android:theme="@android:style/Theme.Material.NoActionBar">
+        <activity android:name="android.app.NativeActivity" android:exported="true"
+            android:configChanges="orientation|keyboardHidden|screenSize">
+            <meta-data android:name="android.app.lib_name" android:value="rui_android_app" />
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+        </activity>
+    </application>
+</manifest>
+`;
+  return files;
+}
 "use strict";
 const initial = {
   rui: 'Window Greeting "Приветствие" {\n    Column gap=8 padding=16 {\n        TextBox username placeholder="Имя" width=fill\n        Button greet "Поздороваться" -> greet_click\n        Label result\n    }\n}\n',
@@ -163,7 +244,7 @@ function completions(value, cursor, language) {
   return [...new Set([...words[language],...identifiers])].filter(w=>w.startsWith(prefix)&&w!==prefix).slice(0,8);
 }
 if(typeof window!=="undefined")window.ruiCompletions=completions;
-if (typeof module !== "undefined") module.exports = {initial,edit,outline,addWidget,job,zipFiles,projectFiles,highlight,completions,treeNodes,insertWidget,removeWidget,moveWidget};
+if (typeof module !== "undefined") module.exports = {initial,edit,outline,addWidget,job,zipFiles,projectFiles,androidProjectFiles,highlight,completions,treeNodes,insertWidget,removeWidget,moveWidget};
 if (typeof document !== "undefined") {
   const el = id => document.getElementById(id);
   const key = "rui-mobile-v1";
@@ -294,12 +375,17 @@ if (typeof document !== "undefined") {
   }
   async function deliverBlob(name,blob) {
     if(window.RuiAndroid) {
-      if(blob.size>9000000)throw Error("Файл слишком большой для сохранения через Android");
-      const data=await new Promise((resolve,reject)=>{
-        const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(",")[1]);
-        reader.onerror=reject;reader.readAsDataURL(blob);
-      });
-      window.RuiAndroid.saveFile(name,data,blob.type);return;
+      if(blob.size>268435456 || !window.RuiAndroid.beginFile(name,blob.type))throw Error("Не удалось начать сохранение");
+      try {
+        for(let offset=0;offset<blob.size;offset+=196608) {
+          const data=await new Promise((resolve,reject)=>{
+            const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(",")[1]);
+            reader.onerror=reject;reader.readAsDataURL(blob.slice(offset,offset+196608));
+          });
+          if(!window.RuiAndroid.appendFile(data))throw Error("Ошибка записи файла");
+        }
+        window.RuiAndroid.finishFile();return;
+      } catch(e) {window.RuiAndroid.abortFile();throw e;}
     }
     const url=URL.createObjectURL(blob);
     const a=document.createElement("a");a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
@@ -311,6 +397,10 @@ if (typeof document !== "undefined") {
     try {
       await deliverBlob("rui-project.zip",zipFiles(projectFiles(doc)));
     } catch(e){status(e.message);}
+  };
+  el("exportAndroid").onclick=async()=>{
+    try {await deliverBlob("rui-android-project.zip",zipFiles(androidProjectFiles(doc)));}
+    catch(e){status(e.message);}
   };
   el("backup").onclick=()=>download("rui-draft.json",doc);
   el("open").onclick=()=>el("import").click();
@@ -353,7 +443,7 @@ if (typeof document !== "undefined") {
         const b=document.createElement("button");b.textContent="Скачать "+j.target+" r"+j.revision;
         b.onclick=async()=>{try {
           const blob=await (await api("/api/jobs/"+j.id+"/artifact")).blob();
-          await deliverBlob(j.target==="windows"?"rui-app.exe":"rui-app",blob);
+          await deliverBlob(j.target==="android"?"rui-app.apk":j.target==="windows"?"rui-app.exe":"rui-app",blob);
         }catch(e){status(e.message);}};
         artifacts.append(b);
       }

@@ -1,11 +1,18 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const {initial,edit,outline,addWidget,job,zipFiles,projectFiles,highlight,completions,treeNodes,insertWidget,removeWidget,moveWidget} = require("./app.js");
+const {initial,edit,outline,addWidget,job,zipFiles,projectFiles,androidProjectFiles,highlight,completions,treeNodes,insertWidget,removeWidget,moveWidget} = require("./app.js");
 test("revision conflicts preserve document",()=>{
   const next=edit(initial,"rui","changed",0);
   assert.equal(next.revision,1);
   assert.throws(()=>edit(next,"rust","bad",0));
   assert.equal(initial.revision,0);
+});
+test("Android export includes native activity and a stable application id",()=>{
+  const files=androidProjectFiles(initial);
+  assert.match(files["Cargo.toml"],/android-native-activity/);
+  assert.match(files["src/lib.rs"],/fn android_main/);
+  assert.match(files["android/app/build.gradle"],/org\.ruistudio\.generated\.greeting/);
+  assert.match(files["android/app/src/main/AndroidManifest.xml"],/android\.app\.NativeActivity/);
 });
 test("highlight escapes HTML and identifies tokens",()=>{
   const html=highlight('Window "<script>" // note\n 12',"rui");
