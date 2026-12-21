@@ -35,6 +35,7 @@ jobs:
           export RUI_VISUAL_OUTPUT="$RUNNER_TEMP/rui-visual"
           mkdir -m 700 -p "$XDG_RUNTIME_DIR"
           cargo test --release --locked -p rui-studio tests::completion_screenshots -- --ignored --exact
+          RUI_BENCH_RENDER=1 cargo test --release --locked -p rui-studio tests::editor_latency -- --ignored --exact --nocapture
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: rui-studio-visual-check

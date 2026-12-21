@@ -747,26 +747,44 @@ fn verify_shortcut_does_not_save_or_build() -> Result<(), Box<dyn std::error::Er
 #[test]
 fn rust_completion_in_editor_inserts_call_and_keeps_caret_in_arguments()
 -> Result<(), Box<dyn std::error::Error>> {
-    let path = std::env::temp_dir().join(format!("rui-completion-{}.rui", std::process::id()));
-    let doc = Document::open(&path, TEMPLATE)?;
-    let mut h = harness(doc);
-    h.state_mut().tab = Tab::Rust;
-    h.state_mut()
-        .doc
-        .edit_rust("fn greet(person: &str) {}\nfn demo() {\n    gre".into());
-    h.run();
-    h.get_by_label("Код обработчиков Rust").click();
-    h.run();
-    h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::End);
-    h.run();
-    h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::Space);
-    h.run();
-    h.key_press(egui::Key::Tab);
-    h.run();
-    assert!(h.state().doc.current.rust.ends_with("greet()"));
-    h.event(egui::Event::Text("\"Анна\"".into()));
-    h.run();
-    assert!(h.state().doc.current.rust.ends_with("greet(\"Анна\")"));
+    for experimental in [false, true] {
+        let path = std::env::temp_dir().join(format!("rui-completion-{}.rui", std::process::id()));
+        let doc = Document::open(&path, TEMPLATE)?;
+        let mut h = harness(doc);
+        h.state_mut().tab = Tab::Rust;
+        h.state_mut()
+            .doc
+            .edit_rust("fn greet(person: &str) {}\nfn demo() {\n    gre".into());
+        h.run();
+        if experimental {
+            h.get_by_label("Cosmic · эксперимент").click();
+            h.run();
+            assert!(h.state().cosmic.is_some());
+        }
+        h.get_by_label("Код обработчиков Rust").click();
+        h.run();
+        h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::End);
+        h.run();
+        h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::Space);
+        h.run();
+        h.key_press(egui::Key::Tab);
+        h.run();
+        assert!(h.state().doc.current.rust.ends_with("greet()"));
+        h.event(egui::Event::Text("\"Анна\"".into()));
+        h.run();
+        assert!(h.state().doc.current.rust.ends_with("greet(\"Анна\")"));
+        if experimental {
+            h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::A);
+            h.run();
+            h.event(egui::Event::Paste("// тест ё\r\nfn main() {}\r\n".into()));
+            h.run();
+            assert_eq!(h.state().doc.current.rust, "// тест ё\nfn main() {}\n");
+            h.get_by_label("Cosmic · эксперимент").click();
+            h.run();
+            assert!(h.state().cosmic.is_none());
+            assert_eq!(h.state().doc.current.rust, "// тест ё\nfn main() {}\n");
+        }
+    }
     Ok(())
 }
 
@@ -993,5 +1011,91 @@ fn move_group_with_contents() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(plan.layout.len(), 1);
     assert_eq!(plan.children.len(), 2);
     assert!(studio_core::move_group(&moved, 1, 2).is_err());
+    Ok(())
+}
+
+#[test]
+#[ignore = "release benchmark, set RUI_BENCH_RENDER for rust-analyzer + GPU readback"]
+fn editor_latency() -> Result<(), Box<dyn std::error::Error>> {
+    use std::time::{Duration, Instant};
+    let render = std::env::var_os("RUI_BENCH_RENDER").is_some();
+    let root = std::env::temp_dir().join(format!("rui-bench-{}", std::process::id()));
+    let src = root.join("src");
+    std::fs::create_dir_all(&src)?;
+    std::fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname=\"rui_bench\"\nversion=\"0.1.0\"\nedition=\"2024\"\n",
+    )?;
+    std::fs::write(src.join("main.rs"), "fn main() {}")?;
+    let mut h = harness(Document::open(src.join("main.rui"), TEMPLATE)?);
+    h.state_mut().tab = Tab::Rust;
+    h.run();
+    if render {
+        h.state_mut()
+            .doc
+            .edit_rust("fn main(){let broken = ;}".into());
+        h.run();
+        h.get_by_label("Включить анализ Cargo").click();
+        let until = Instant::now() + Duration::from_secs(30);
+        while h
+            .query_all_by_label_contains("Rust · строка 1")
+            .next()
+            .is_none()
+        {
+            if Instant::now() > until {
+                return Err("no live diagnostic".into());
+            }
+            h.step();
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+    for lines in [1000, 8000] {
+        for cosmic in [false, true] {
+            if h.state().cosmic.is_some() != cosmic {
+                h.get_by_label("Cosmic · эксперимент").click();
+                h.run();
+            }
+            let source = format!(
+                "fn main() {{\n{}// input",
+                "    let _v = 42;\n".repeat(lines - 2)
+            );
+            h.state_mut().doc.edit_rust(source.clone());
+            h.state_mut().jump = Some(lines);
+            h.run_steps(6);
+            h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::End);
+            h.run_steps(5);
+            let mut cpu = Vec::new();
+            let mut total = Vec::new();
+            for i in 0..24 {
+                h.event(egui::Event::Text("x".into()));
+                let start = Instant::now();
+                h.step();
+                let elapsed = start.elapsed();
+                if render {
+                    std::hint::black_box(h.render()?);
+                }
+                let frame = start.elapsed();
+                assert_eq!(
+                    h.state().doc.current.rust,
+                    format!("{source}{}", "x".repeat(i + 1))
+                );
+                if i >= 3 {
+                    cpu.push(elapsed);
+                    total.push(frame);
+                }
+            }
+            cpu.sort();
+            total.sort();
+            println!(
+                "RUI_LATENCY render={render} cosmic={cosmic} lines={lines} CPU median={:?} p95={:?} frame median={:?} p95={:?}",
+                cpu.get(10),
+                cpu.get(19),
+                total.get(10),
+                total.get(19)
+            );
+        }
+    }
+    drop(h);
+    let _ = std::fs::remove_dir_all(root);
     Ok(())
 }
