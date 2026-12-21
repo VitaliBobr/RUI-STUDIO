@@ -11,6 +11,7 @@ mod build;
 mod canvas;
 mod editor;
 mod files;
+mod history;
 mod panels;
 mod tutorial;
 use panels::{inspector, tree};
@@ -64,6 +65,7 @@ struct Studio {
     doc: Document,
     builds: build::Builds,
     dialog: files::Dialog,
+    history: history::History,
     tutorial: tutorial::Tutorial,
     amount: usize,
     drag: Option<Drag>,
@@ -106,6 +108,7 @@ impl Studio {
             analyzer: None,
             builds: Default::default(),
             dialog: Default::default(),
+            history: Default::default(),
             tutorial: Default::default(),
             amount: 2,
             drag: None,
@@ -249,6 +252,12 @@ impl Studio {
                         .clicked()
                     {
                         self.choose(false, None);
+                    }
+                    if ui
+                        .add(button("История", WHITE, C::from_rgb(40, 52, 80), 76.))
+                        .clicked()
+                    {
+                        self.history.open = !self.history.open;
                     }
                     if ui
                         .add(button("Справка", WHITE, C::from_rgb(40, 52, 80), 76.))
@@ -598,6 +607,9 @@ impl Studio {
         }
         if !self.confirm && !self.dialog.open {
             self.tutorial.show(&ctx);
+            if self.history.show(&ctx, &mut self.doc) {
+                self.restored();
+            }
         }
         if !self.confirm {
             self.show_files(&ctx);
