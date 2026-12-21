@@ -24,6 +24,10 @@ jobs:
           name: rui-mobile-wasm
           path: mobile/wasm/
           if-no-files-found: error
+      - name: Smoke test mobile browser and offline reload
+        run: |
+          npm install --prefix "$RUNNER_TEMP/rui-browser" playwright-core@1.55.0
+          NODE_PATH="$RUNNER_TEMP/rui-browser/node_modules" CHROME_PATH="$(command -v google-chrome)" node mobile/ui-smoke.cjs
       - name: Check exported Rust project
         run: |
           node mobile/export-check.js "$RUNNER_TEMP/rui-export"
