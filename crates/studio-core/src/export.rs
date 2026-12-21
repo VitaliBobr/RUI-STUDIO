@@ -21,7 +21,7 @@ macro_rules! file {
     };
 }
 const SDK: &[(&str, &str)] = &[
-    ("rui.toml", "language = \"0.1\"\n"),
+    ("rui.toml", "language = \"2.0\"\n"),
     ("Cargo.toml", include_str!("../template/manifest.toml")),
     ("Cargo.lock", include_str!("../template/Cargo.lock")),
     (
@@ -51,6 +51,7 @@ const SDK: &[(&str, &str)] = &[
     file!("crates/rui-compiler/src/lib.rs"),
     file!("crates/rui-compiler/src/generate.rs"),
     file!("crates/rui-compiler/src/syntax.rs"),
+    file!("crates/rui-compiler/src/syntax/indent.rs"),
     file!("crates/rui-runtime/Cargo.toml"),
     file!("crates/rui-runtime/src/lib.rs"),
     file!("crates/rui-runtime/src/ownership.rs"),

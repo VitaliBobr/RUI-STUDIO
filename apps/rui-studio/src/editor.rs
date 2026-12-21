@@ -1,4 +1,8 @@
 mod cosmic;
+#[cfg(not(feature = "legacy-ide"))]
+#[path = "editor/markup.rs"]
+mod syntax;
+#[cfg(feature = "legacy-ide")]
 mod syntax;
 use super::*;
 pub(super) use cosmic::Cosmic;
@@ -62,6 +66,7 @@ struct CompletionUi {
     open: bool,
     dismissed: bool,
     popup: Option<Rect>,
+    #[cfg(feature = "legacy-ide")]
     remote: Option<analyzer::Offers>,
 }
 
@@ -75,6 +80,7 @@ struct CompletionKeys {
 
 enum Choice<'a> {
     Local(&'a completion::Candidate),
+    #[cfg(feature = "legacy-ide")]
     Server(&'a analyzer::Offer),
 }
 
@@ -82,6 +88,7 @@ impl Choice<'_> {
     fn label(&self) -> &str {
         match self {
             Self::Local(value) => &value.label,
+            #[cfg(feature = "legacy-ide")]
             Self::Server(value) => &value.label,
         }
     }
@@ -94,6 +101,7 @@ impl Choice<'_> {
     fn detail(&self) -> &str {
         match self {
             Self::Local(value) => &value.detail,
+            #[cfg(feature = "legacy-ide")]
             Self::Server(value) => &value.detail,
         }
     }
@@ -101,6 +109,7 @@ impl Choice<'_> {
     fn apply(&self, code: &mut String, range: std::ops::Range<usize>) -> Option<usize> {
         match self {
             Self::Local(value) => value.apply(code, range),
+            #[cfg(feature = "legacy-ide")]
             Self::Server(value) => value.apply(code, range),
         }
     }
@@ -161,6 +170,7 @@ impl CompletionUi {
             rust,
             plan,
             rust_source,
+            #[cfg(feature = "legacy-ide")]
             analyzer,
             edited,
         } = input;
@@ -179,6 +189,7 @@ impl CompletionUi {
         let Some(cursor) = cursor.filter(|_| out.response.has_focus() || using_popup) else {
             // Diagnostics do not require keyboard focus. Opening the analyzer
             // from its toolbar link should analyze the existing buffer immediately.
+            #[cfg(feature = "legacy-ide")]
             if let Some(analyzer) = analyzer {
                 let anchor = out
                     .cursor
@@ -200,9 +211,12 @@ impl CompletionUi {
             self.open = false;
             self.dismissed = true;
         }
+        #[cfg(feature = "legacy-ide")]
         let new_remote = analyzer.and_then(|a| a.update(code, cursor.index.0, keys.manual));
         // Don't replace the rows under the user's pointer or a pending accept key.
+        #[cfg(feature = "legacy-ide")]
         let remote_updated = edited || moved || (!keys.accept && !using_popup && keys.step == 0);
+        #[cfg(feature = "legacy-ide")]
         if remote_updated {
             self.remote = new_remote;
         }
@@ -215,14 +229,16 @@ impl CompletionUi {
         } else if edited || (moved && !using_popup) {
             self.open = false;
         }
-        let mut choices = Vec::new();
+        let mut choices: Vec<Choice<'_>> = Vec::new();
         if self.open {
+            #[cfg(feature = "legacy-ide")]
             let from_server = self
                 .remote
                 .as_ref()
                 .map_or(&[][..], |r| r.candidates.as_slice());
             // Generated form fields and event arguments may be unavailable to the
             // server with build scripts disabled, so leave room for local results.
+            #[cfg(feature = "legacy-ide")]
             choices.extend(from_server.iter().take(5).map(Choice::Server));
             for candidate in &hint.candidates {
                 if choices.len() == 8 {
@@ -235,6 +251,7 @@ impl CompletionUi {
                     choices.push(Choice::Local(candidate));
                 }
             }
+            #[cfg(feature = "legacy-ide")]
             for candidate in from_server.iter().skip(5) {
                 if choices.len() == 8 {
                     break;
@@ -248,12 +265,15 @@ impl CompletionUi {
                 }
             }
         }
+        #[cfg(feature = "legacy-ide")]
         let sig = self
             .remote
             .as_ref()
             .and_then(|remote| remote.signature.as_deref())
             .or(hint.signature.as_deref())
             .filter(|_| !self.dismissed);
+        #[cfg(not(feature = "legacy-ide"))]
+        let sig = hint.signature.as_deref().filter(|_| !self.dismissed);
         if choices.is_empty() && sig.is_none() {
             return false;
         }
@@ -301,6 +321,7 @@ impl CompletionUi {
                             .truncate(),
                         );
                         let help = match candidate {
+                            #[cfg(feature = "legacy-ide")]
                             Choice::Server(offer) => {
                                 offer.documentation.as_deref().unwrap_or(&offer.detail)
                             }
@@ -325,7 +346,10 @@ impl CompletionUi {
         self.count = 0;
         self.popup = None;
         self.caret = next;
-        self.remote = None;
+        #[cfg(feature = "legacy-ide")]
+        {
+            self.remote = None;
+        }
         true
     }
 }
@@ -336,10 +360,18 @@ struct CompletionInput<'a> {
     rust: bool,
     plan: &'a studio_core::FormPlan,
     rust_source: &'a str,
+    #[cfg(feature = "legacy-ide")]
     analyzer: Option<&'a analyzer::Analyzer>,
     edited: bool,
 }
 
+#[cfg(feature = "legacy-ide")]
+type Mark = analyzer::Diagnostic;
+#[cfg(not(feature = "legacy-ide"))]
+struct Mark {
+    line: usize,
+    error: bool,
+}
 impl Studio {
     pub(super) fn code(&mut self, ui: &mut Ui) {
         let rust = self.tab == Tab::Rust;
@@ -349,7 +381,9 @@ impl Studio {
             self.doc.path()
         };
         let filename = path.file_name().unwrap_or_default().to_string_lossy();
+        #[cfg(feature = "legacy-ide")]
         let analyzer_path = rust.then(|| path.to_path_buf());
+        #[cfg(feature = "legacy-ide")]
         let diagnostics = if rust {
             self.analyzer
                 .as_ref()
@@ -357,6 +391,8 @@ impl Studio {
         } else {
             Vec::new()
         };
+        #[cfg(not(feature = "legacy-ide"))]
+        let diagnostics: Vec<Mark> = Vec::new();
         let err = self.doc.current.error.as_ref().map(ToString::to_string);
         let invalid = err.is_some() && !rust;
         strip(BACK, 16, 10).show(ui, |ui| {
@@ -382,6 +418,7 @@ impl Studio {
                     self.editor_epoch = self.editor_epoch.wrapping_add(1);
                 }
             });
+            #[cfg(feature = "legacy-ide")]
             if let Some(path) = analyzer_path {
                 ui.horizontal_wrapped(|ui| {
                     if let Some(analyzer) = &self.analyzer {
@@ -535,6 +572,7 @@ impl Studio {
                             &mut cosmic.rui
                         };
                         let marks = cosmic::Marks {
+                            #[cfg(feature = "legacy-ide")]
                             inspect: rust && self.analyzer.is_some(),
                             rust,
                             diagnostics: &diagnostics,
@@ -559,7 +597,7 @@ impl Studio {
                                 o.input_options.surrender_focus_on = previous_focus_policy
                             });
                         }
-                        if completion.show(
+                        let accepted = completion.show(
                             ui,
                             Anchor {
                                 response: &view.response,
@@ -573,13 +611,17 @@ impl Studio {
                                 rust,
                                 plan: &self.doc.current.draft.plan,
                                 rust_source: &self.doc.current.rust,
+                                #[cfg(feature = "legacy-ide")]
                                 analyzer: self.analyzer.as_ref().filter(|_| rust),
                                 edited: changed,
                             },
-                        ) {
+                        );
+                        if accepted {
                             engine.reset(&code, completion.caret);
                             changed = true;
-                        } else if rust {
+                        }
+                        #[cfg(feature = "legacy-ide")]
+                        if rust && !accepted {
                             let focused = view.response.has_focus() && view.cursor.is_some();
                             let pressed = focused
                                 && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F12));
@@ -705,6 +747,7 @@ impl Studio {
                                 rust,
                                 plan: &self.doc.current.draft.plan,
                                 rust_source: &self.doc.current.rust,
+                                #[cfg(feature = "legacy-ide")]
                                 analyzer: self.analyzer.as_ref().filter(|_| rust),
                                 edited: changed,
                             },

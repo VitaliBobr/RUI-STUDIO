@@ -6,10 +6,12 @@ use rui_egui::{BLUE, BORDER, INK, Mode};
 use rui_runtime::{Anonymous, Pending, Preview};
 use studio_core::{Document, Draft, EventKind, Kind, MAX_NODES};
 mod actions;
+#[cfg(feature = "legacy-ide")]
 mod analyzer;
 mod build;
 mod canvas;
 mod editor;
+mod external;
 mod files;
 mod history;
 mod panels;
@@ -21,8 +23,7 @@ const SUB: C = C::from_rgb(89, 105, 131);
 const TINT: C = C::from_rgb(231, 237, 255);
 const NAVY: C = C::from_rgb(23, 32, 55);
 const WHITE: C = C::WHITE;
-const TEMPLATE: &str =
-    include_str!("../../../crates/rui-compiler/tests/fixtures/greeting-short.rui");
+const TEMPLATE: &str = include_str!("../templates/greeting.rui");
 
 fn text(s: impl Into<String>, size: f32, c: C) -> RichText {
     RichText::new(s).size(size).color(c)
@@ -61,6 +62,7 @@ enum Drag {
     Palette(Kind),
 }
 struct Studio {
+    external: external::Editor,
     cosmic: Option<editor::Cosmic>,
     tools: actions::Tools,
     doc: Document,
@@ -73,6 +75,7 @@ struct Studio {
     line: Option<usize>,
     jump: Option<usize>,
     editor_epoch: u64,
+    #[cfg(feature = "legacy-ide")]
     analyzer: Option<analyzer::Analyzer>,
     method: Option<usize>,
     event_method: Option<(usize, EventKind)>,
@@ -89,6 +92,7 @@ impl Studio {
     fn new(doc: Document) -> Self {
         Self {
             tools: Default::default(),
+            external: Default::default(),
             cosmic: Some(Default::default()),
             preview: Preview::from_plan(&doc.current.draft.plan),
             tab: if doc.current.valid() {
@@ -107,6 +111,7 @@ impl Studio {
             method: None,
             event_method: None,
             editor_epoch: 0,
+            #[cfg(feature = "legacy-ide")]
             analyzer: None,
             builds: Default::default(),
             dialog: Default::default(),
@@ -126,6 +131,9 @@ impl Studio {
         self.preview = Preview::from_plan(&self.doc.current.draft.plan);
     }
     fn save(&mut self) -> bool {
+        if !self.sync_logic() {
+            return false;
+        }
         match self.doc.save() {
             Ok(()) => {
                 self.status = format!("Сохранено   {}", self.doc.path().display());
@@ -163,11 +171,19 @@ impl Studio {
         self.open_event_method(i, EventKind::Click);
     }
     fn open_event_method(&mut self, i: usize, event: EventKind) {
+        if !self.sync_logic() {
+            return;
+        }
         match self.doc.event_handler(i, event) {
             Ok(pos) => {
                 self.line = Some(pos.line);
-                self.jump = self.line;
-                self.tab = Tab::Rust;
+                if cfg!(feature = "legacy-ide") {
+                    self.jump = self.line;
+                    self.tab = Tab::Rust;
+                } else {
+                    self.external.line = Some(pos.line);
+                    self.external.open = true;
+                }
                 self.reset_preview();
                 self.status = format!(
                     "{}   {}()   ·   строка {}",
@@ -182,14 +198,20 @@ impl Studio {
             }
             Err(e) => {
                 self.status = format!("Ошибка   {e}");
-                self.tab = Tab::Rust;
+                self.external.open = true;
             }
         }
     }
     fn verify_form(&mut self) -> bool {
+        if !self.sync_logic() {
+            return false;
+        }
         if let Err(e) = self.doc.preflight() {
             self.status = format!("Ошибка   {e}");
-            if e.code != "E040" {
+            if e.code == "E031" && !cfg!(feature = "legacy-ide") {
+                self.external.open = true;
+                self.external.line = Some(e.line);
+            } else if e.code != "E040" {
                 self.tab = if e.code == "E031" {
                     Tab::Rust
                 } else {
@@ -393,6 +415,13 @@ impl Studio {
                         (Tab::Source, "Код RUI"),
                         (Tab::Rust, "Rust"),
                     ] {
+                        if tab == Tab::Rust && !cfg!(feature = "legacy-ide") {
+                            if ui.add(button("Внешняя IDE", BLUE, TINT, 116.)).clicked() {
+                                self.external.line = None;
+                                self.external.open = true;
+                            }
+                            continue;
+                        }
                         let active = tab == self.tab;
                         let (fg, bg) = if active { (BLUE, TINT) } else { (SUB, WHITE) };
                         let w = match tab {
@@ -417,6 +446,22 @@ impl Studio {
                             if tab == Tab::Preview && self.doc.current.valid() {
                                 self.status = "Просмотр событий без запуска кода Rust".into();
                             }
+                        }
+                    }
+                    if self.tab == Tab::Source
+                        && ui
+                            .button("В RUI 2")
+                            .on_hover_text(
+                                "Перевести форму на отступы. Ctrl+Z отменяет преобразование.",
+                            )
+                            .clicked()
+                    {
+                        match studio_core::convert(&self.doc.current.source) {
+                            Ok(next) => {
+                                self.doc.edit_source(next);
+                                self.restored();
+                            }
+                            Err(e) => self.status = format!("Ошибка   {e}"),
                         }
                     }
                     if matches!(self.tab, Tab::Source | Tab::Rust) {
@@ -449,6 +494,13 @@ impl Studio {
         ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::new(1., BORDER);
         ui.visuals_mut().text_edit_bg_color = Some(C::from_rgb(248, 250, 253));
         ui.spacing_mut().item_spacing = vec2(8., 7.);
+        if ctx.input(|i| {
+            i.events
+                .iter()
+                .any(|e| matches!(e, egui::Event::WindowFocused(true)))
+        }) {
+            self.sync_logic();
+        }
         self.shortcuts(&ctx);
         if let Some(msg) = self.builds.poll(&ctx) {
             self.status = msg;
@@ -482,6 +534,7 @@ impl Studio {
                                     &mut self.doc.current.draft,
                                     &mut self.drag,
                                     &mut self.method,
+                                    &mut self.event_method,
                                     &mut self.tools,
                                 )
                             });
@@ -596,6 +649,7 @@ impl Studio {
             self.open_event_method(i, event);
             ctx.request_repaint();
         }
+        self.external_editor(&ctx);
         if self.drag.is_some() || self.tools.moving.is_some() {
             ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
             if ctx.input(|i| !i.pointer.primary_down() || i.key_pressed(egui::Key::Escape)) {
@@ -685,4 +739,5 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 mod tests;
 
 #[cfg(test)]
+#[cfg(feature = "legacy-ide")]
 mod analyzer_ui_tests;

@@ -6,7 +6,7 @@ use std::{
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = env::args_os().skip(1);
-    let usage = "rui-cli check|verify|emit <view.rui>";
+    let usage = "rui-cli check|verify|emit|convert <view.rui>";
     let action = args.next().ok_or(usage)?;
     let path = args.next().ok_or(usage)?;
     if args.next().is_some() {
@@ -36,6 +36,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 plan.children.len()
             )?;
         }
+        Some("convert") => out.write_all(rui_compiler::convert(&source)?.as_bytes())?,
         Some("emit") => out.write_all(rui_build::generate(&source)?.as_bytes())?,
         _ => return Err(usage.into()),
     }

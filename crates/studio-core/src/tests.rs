@@ -127,6 +127,11 @@ fn export_is_self_contained_and_never_replaces_a_project() -> io::Result<()> {
         FORM
     );
     assert!(p.dir.join("crates/rui-compiler/src/syntax.rs").is_file());
+    assert!(
+        p.dir
+            .join("crates/rui-compiler/src/syntax/indent.rs")
+            .is_file()
+    );
     assert!(!fs::read_to_string(p.dir.join("Cargo.toml"))?.contains("studio-core"));
     assert!(
         p.build(
@@ -279,4 +284,27 @@ fn metadata_survives_rename_and_reopen() -> io::Result<()> {
     assert_eq!(fs::read_to_string(&meta)?, "external");
     fs::remove_file(meta)?;
     Document::open(path, "")?.validate()
+}
+
+#[test]
+fn external_rust_survives_design_undo_and_concurrent_edits() -> io::Result<()> {
+    let t = Temp::dir("external")?;
+    let mut doc = Document::draft(
+        t.0.join("main.rui"),
+        "Window main\n    Label msg \"Привет\"",
+        Some("fn original() {}"),
+    )?;
+    doc.save()?;
+    doc.edit_source("Window main\n    Label msg \"Test\"".into());
+    fs::write(doc.rust_path(), "fn external() {}")?;
+    assert!(doc.refresh_logic()?);
+    doc.undo();
+    assert_eq!(doc.current.rust, "fn external() {}");
+    doc.save()?;
+    doc.edit_rust("fn local() {}".into());
+    fs::write(doc.rust_path(), "fn newer() {}")?;
+    assert!(doc.refresh_logic().is_err());
+    assert!(doc.save().is_err());
+    assert_eq!(fs::read_to_string(doc.rust_path())?, "fn newer() {}");
+    Ok(())
 }

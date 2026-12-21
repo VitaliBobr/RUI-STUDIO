@@ -86,7 +86,11 @@ fn inspector_creates_submit_handler_without_changing_change_handler()
     let mut h = harness(doc);
     h.get_by_label("Создать Rust: on_submit").click();
     h.run();
-    assert!(h.state().tab == Tab::Rust);
+    assert!(if cfg!(feature = "legacy-ide") {
+        h.state().tab == Tab::Rust
+    } else {
+        h.state().external.open && h.state().tab == Tab::Design
+    });
     assert!(
         h.state()
             .doc
@@ -135,7 +139,11 @@ fn drag_button_from_palette_and_open_handler() -> Result<(), Box<dyn std::error:
     h.step();
     h.get_by_label("Кнопка").click();
     h.run();
-    assert!(h.state().tab == Tab::Rust);
+    assert!(if cfg!(feature = "legacy-ide") {
+        h.state().tab == Tab::Rust
+    } else {
+        h.state().external.open && h.state().tab == Tab::Design
+    });
     assert!(
         h.state()
             .doc
@@ -143,7 +151,13 @@ fn drag_button_from_palette_and_open_handler() -> Result<(), Box<dyn std::error:
             .rust
             .contains("fn button_1_click(&mut self)")
     );
-    assert!(h.state().doc.current.source.contains("-> button_1_click"));
+    assert!(
+        h.state()
+            .doc
+            .current
+            .source
+            .contains("OnClick button_1_click")
+    );
     h.get_by_label("Отменить").click();
     h.run();
     assert!(!h.state().doc.current.rust.contains("button_1_click"));
@@ -836,30 +850,19 @@ fn completion_screenshots() -> Result<(), Box<dyn std::error::Error>> {
     let doc = Document::open(output.join("Visual.rui"), TEMPLATE)?;
     let mut h = harness(doc);
 
-    h.state_mut().tab = Tab::Rust;
-    h.state_mut().doc.edit_rust(
-        "impl Form {\n    fn greet(&mut self) {\n        let username = self.ui.username.text();\n        self.ui.result.set_".into(),
-    );
     h.run();
-    h.get_by_label("Код обработчиков Rust").click();
-    h.run();
-    h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::End);
-    h.run();
-    h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::Space);
-    h.run();
-    h.render()?.save(output.join("rust-completion.png"))?;
+    h.render()?.save(output.join("designer.png"))?;
 
     h.state_mut().tab = Tab::Source;
-    h.state_mut().doc.edit_source(
-        "Window Visual \"Проверка подсказок\" {\n    Column padding=12 {\n        TextBox username"
-            .into(),
-    );
+    h.state_mut()
+        .doc
+        .edit_source("Window Visual \"Проверка подсказок\"\n    TextBox username\n        ".into());
     h.run();
     h.get_by_label("Текст разметки RUI").click();
     h.run();
     h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::End);
     h.run();
-    h.event(egui::Event::Text(" on_".into()));
+    h.event(egui::Event::Text("On".into()));
     h.run();
     h.render()?.save(output.join("rui-completion.png"))?;
 
