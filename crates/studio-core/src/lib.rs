@@ -4,7 +4,7 @@ pub mod export;
 pub use rui_compiler::{
     Destination, container_settings, format_plan, node_line, parse, regroup, transfer,
 };
-pub use rui_model::{Container, FormPlan, Kind, Layout, MAX_NODES, Node};
+pub use rui_model::{Container, EventBinding, EventKind, FormPlan, Kind, Layout, MAX_NODES, Node};
 use std::io;
 mod files;
 mod methods;
@@ -339,6 +339,9 @@ impl Document {
         self.remember(before);
     }
     pub fn handler(&mut self, i: usize) -> io::Result<MethodPosition> {
+        self.event_handler(i, EventKind::Click)
+    }
+    pub fn event_handler(&mut self, i: usize, event: EventKind) -> io::Result<MethodPosition> {
         self.validate()?;
         let mut next = self.current.clone();
         let reserved = next
@@ -346,21 +349,44 @@ impl Document {
             .plan
             .children
             .iter()
-            .filter_map(|n| n.handler.clone())
+            .flat_map(|n| n.events().map(|(_, name, _)| name.to_owned()))
             .collect::<Vec<_>>();
-        let btn = next
+        let node = next
             .draft
             .plan
             .children
             .get_mut(i)
-            .filter(|n| n.kind == Kind::Button)
-            .ok_or_else(|| io::Error::other("Выберите кнопку"))?;
-        let name = if let Some(h) = &btn.handler {
-            h.clone()
+            .filter(|n| match event {
+                EventKind::Click => n.kind == Kind::Button,
+                EventKind::Change => matches!(
+                    n.kind,
+                    Kind::TextBox
+                        | Kind::Checkbox
+                        | Kind::Slider
+                        | Kind::ComboBox
+                        | Kind::RadioButton
+                ),
+                EventKind::Submit => n.kind == Kind::TextBox,
+            })
+            .ok_or_else(|| io::Error::other("Выберите элемент, поддерживающий событие"))?;
+        let (name, typed) = if let Some((name, typed)) = node.event(event) {
+            (name.to_owned(), typed)
         } else {
-            let proposed = btn.name.as_ref().map_or_else(
-                || format!("button_{}_click", i + 1),
-                |s| format!("{s}_click"),
+            let suffix = match event {
+                EventKind::Click => "click",
+                EventKind::Change => "change",
+                EventKind::Submit => "submit",
+            };
+            let proposed = node.name.as_ref().map_or_else(
+                || {
+                    let prefix = if event == EventKind::Click {
+                        "button"
+                    } else {
+                        "control"
+                    };
+                    format!("{prefix}_{}_{suffix}", i + 1)
+                },
+                |s| format!("{s}_{suffix}"),
             );
             let base = proposed;
             let mut reserved = reserved;
@@ -385,14 +411,30 @@ impl Document {
                 })
                 .find(|s| !reserved.contains(s))
                 .ok_or_else(|| io::Error::other("Имя обработчика занято"))?;
-            btn.handler = Some(proposed.clone());
-            proposed
+            let typed = event != EventKind::Click;
+            match event {
+                EventKind::Click => {
+                    node.handler = Some(proposed.clone());
+                    node.typed = typed;
+                }
+                EventKind::Change | EventKind::Submit => {
+                    let binding = Some(EventBinding {
+                        handler: proposed.clone(),
+                        typed,
+                    });
+                    if event == EventKind::Change {
+                        node.on_change = binding;
+                    } else {
+                        node.on_submit = binding;
+                    }
+                }
+            }
+            (proposed, typed)
         };
-        let typed = btn.typed;
         next.draft.selected = Some(i);
         next.source = rui_compiler::patch(&next.source, &next.draft.plan, Some(i))
             .map_err(io::Error::other)?;
-        let (line, created) = methods::locate_or_add(&mut next.rust, &name, typed)?;
+        let (line, created) = methods::locate_or_add(&mut next.rust, &name, event, typed)?;
         let before = std::mem::replace(&mut self.current, next);
         if self.current.rust != before.rust || self.current.source != before.source {
             self.remember(before);

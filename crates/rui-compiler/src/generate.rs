@@ -8,6 +8,19 @@ fn option(s: Option<&str>) -> String {
     s.map_or_else(|| "None".into(), |v| format!("Some({})", literal(v)))
 }
 
+fn binding(b: Option<&rui_model::EventBinding>) -> String {
+    b.map_or_else(
+        || "None".into(),
+        |b| {
+            format!(
+                "Some(rui_model::EventBinding {{handler:{},typed:{}}})",
+                literal(&b.handler),
+                b.typed
+            )
+        },
+    )
+}
+
 /// Generate only from checked source. User strings are Rust string literals.
 /// Each file is included in its own Rust module, so field names are local.
 pub fn generate(source: &str) -> Result<String, Diagnostic> {
@@ -28,10 +41,12 @@ pub fn generate(source: &str) -> Result<String, Diagnostic> {
         let hint = literal(&n.placeholder);
         let handler = option(n.handler.as_deref());
         let typed = n.typed;
+        let on_change = binding(n.on_change.as_ref());
+        let on_submit = binding(n.on_submit.as_ref());
         let fill = n.fill;
         let value = n.value;
         nodes += &format!(
-            "rui_model::Node {{kind:rui_model::Kind::{kind},name:{name},text:{text},placeholder:{hint},value:{value},fill:{fill},typed:{typed},handler:{handler}}},\n"
+            "rui_model::Node {{kind:rui_model::Kind::{kind},name:{name},text:{text},placeholder:{hint},value:{value},fill:{fill},typed:{typed},handler:{handler},on_change:{on_change},on_submit:{on_submit}}},\n"
         );
         if let Some(id) = &n.name {
             fields += &format!("pub {id}:rui_runtime::{kind},\n");
@@ -53,13 +68,27 @@ pub fn generate(source: &str) -> Result<String, Diagnostic> {
             get += &format!("{id:?}=>Some(self.{id}.text()),\n");
             set += &format!("{id:?}=>{{self.{id}.set_text(value);true}},\n");
         }
-        if let Some(h) = &n.handler
-            && handlers.insert(h)
-        {
-            let arg = if n.typed { "event.clone()" } else { "" };
-            routes += &format!("if method == {h:?} {{ self.{h}({arg}); }}\n");
+        for (kind, handler, typed) in n.events() {
+            if !handlers.insert((kind, handler)) {
+                continue;
+            }
+            let variant = match kind {
+                rui_model::EventKind::Click => "Click",
+                rui_model::EventKind::Change => "Change",
+                rui_model::EventKind::Submit => "Submit",
+            };
+            let binding = if typed { "event" } else { "_" };
+            let arg = if typed { "event" } else { "" };
+            routes += &format!(
+                "({handler:?}, rui_runtime::FormEvent::{variant}({binding})) => {{ self.{handler}({arg}); }},\n"
+            );
         }
     }
+    let routes = if routes.is_empty() {
+        "let _ = (method, event);".into()
+    } else {
+        format!("match (method.as_str(),event) {{ {routes} _ => {{}} }}")
+    };
     let controls = if read.is_empty() {
         String::new()
     } else {
@@ -114,8 +143,8 @@ impl Form {{
             plan:rui_model::FormPlan{{instance:Default::default(),name:{name},title:{title},gap:{gap},padding:{padding},layout:vec![{layout}],children:vec![{nodes}]}} }}
     }}
     pub fn __rui_commit(&mut self,events:rui_runtime::Pending) {{
-        for (method,event) in events.dispatch(&self.plan,&mut self.ui,&mut self.anonymous) {{
-            let _=(&method,&event); {routes}
+        for (method,event) in events.dispatch_events(&self.plan,&mut self.ui,&mut self.anonymous) {{
+            {routes}
         }}
     }}
 }}

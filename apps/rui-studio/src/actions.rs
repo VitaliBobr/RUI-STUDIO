@@ -169,6 +169,7 @@ impl Tools {
         if let Some(v) = &mut dim {
             if matches!(kind, Container::Grid(_)) {
                 ui.add(egui::Slider::new(v, 1..=12).text("Столбцы"));
+                ui.label("Тяните элементы на пронумерованные ячейки. Grid заполняется слева направо, по строкам, без пустых мест.");
             } else {
                 ui.add(egui::Slider::new(v, 32..=2048).text("Высота"));
             }

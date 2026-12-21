@@ -73,6 +73,7 @@ struct CompletionUi {
     open: bool,
     dismissed: bool,
     popup: Option<Rect>,
+    remote: Option<analyzer::Offers>,
 }
 
 #[derive(Default)]
@@ -81,6 +82,39 @@ struct CompletionKeys {
     accept: bool,
     escape: bool,
     step: isize,
+}
+
+enum Choice<'a> {
+    Local(&'a completion::Candidate),
+    Server(&'a analyzer::Offer),
+}
+
+impl Choice<'_> {
+    fn label(&self) -> &str {
+        match self {
+            Self::Local(value) => &value.label,
+            Self::Server(value) => &value.label,
+        }
+    }
+
+    fn symbol(&self) -> &str {
+        let label = self.label();
+        label.split_once('(').map_or(label, |(name, _)| name)
+    }
+
+    fn detail(&self) -> &str {
+        match self {
+            Self::Local(value) => &value.detail,
+            Self::Server(value) => &value.detail,
+        }
+    }
+
+    fn apply(&self, code: &mut String, range: std::ops::Range<usize>) -> Option<usize> {
+        match self {
+            Self::Local(value) => value.apply(code, range),
+            Self::Server(value) => value.apply(code, range),
+        }
+    }
 }
 
 fn editor_filter(popup_open: bool) -> egui::EventFilter {
@@ -137,6 +171,7 @@ impl CompletionUi {
             rust,
             plan,
             rust_source,
+            analyzer,
             edited,
         } = input;
         let id = out.response.id;
@@ -169,6 +204,12 @@ impl CompletionUi {
             self.open = false;
             self.dismissed = true;
         }
+        let new_remote = analyzer.and_then(|a| a.update(code, cursor.index.0, keys.manual));
+        // Don't replace the rows under the user's pointer or a pending accept key.
+        let remote_updated = edited || moved || (!keys.accept && !using_popup && keys.step == 0);
+        if remote_updated {
+            self.remote = new_remote;
+        }
         let Some(hint) = completion::analyze(code, cursor.index.0, rust, plan, rust_source) else {
             self.open = false;
             return false;
@@ -178,12 +219,45 @@ impl CompletionUi {
         } else if edited || (moved && !using_popup) {
             self.open = false;
         }
-        let choices = if self.open {
-            hint.candidates.as_slice()
-        } else {
-            &[]
-        };
-        let sig = hint.signature.as_deref().filter(|_| !self.dismissed);
+        let mut choices = Vec::new();
+        if self.open {
+            let from_server = self
+                .remote
+                .as_ref()
+                .map_or(&[][..], |r| r.candidates.as_slice());
+            // Generated form fields and event arguments may be unavailable to the
+            // server with build scripts disabled, so leave room for local results.
+            choices.extend(from_server.iter().take(5).map(Choice::Server));
+            for candidate in &hint.candidates {
+                if choices.len() == 8 {
+                    break;
+                }
+                if !choices
+                    .iter()
+                    .any(|choice| choice.symbol() == candidate.label)
+                {
+                    choices.push(Choice::Local(candidate));
+                }
+            }
+            for candidate in from_server.iter().skip(5) {
+                if choices.len() == 8 {
+                    break;
+                }
+                let candidate = Choice::Server(candidate);
+                if !choices
+                    .iter()
+                    .any(|choice| choice.symbol() == candidate.symbol())
+                {
+                    choices.push(candidate);
+                }
+            }
+        }
+        let sig = self
+            .remote
+            .as_ref()
+            .and_then(|remote| remote.signature.as_deref())
+            .or(hint.signature.as_deref())
+            .filter(|_| !self.dismissed);
         if choices.is_empty() && sig.is_none() {
             return false;
         }
@@ -225,7 +299,7 @@ impl CompletionUi {
                         .on_hover_text(sig);
                     }
                     for (i, candidate) in choices.iter().enumerate() {
-                        let label = format!("{}   {}", candidate.label, candidate.detail);
+                        let label = format!("{}   {}", candidate.label(), candidate.detail());
                         let row = ui.add(
                             egui::Button::selectable(
                                 i == self.selected,
@@ -233,7 +307,7 @@ impl CompletionUi {
                             )
                             .truncate(),
                         );
-                        if row.on_hover_text(&candidate.detail).clicked() {
+                        if row.on_hover_text(candidate.detail()).clicked() {
                             choice = Some(i);
                         }
                     }
@@ -257,6 +331,7 @@ impl CompletionUi {
         self.count = 0;
         self.popup = None;
         self.caret = next;
+        self.remote = None;
         true
     }
 }
@@ -267,6 +342,7 @@ struct CompletionInput<'a> {
     rust: bool,
     plan: &'a studio_core::FormPlan,
     rust_source: &'a str,
+    analyzer: Option<&'a analyzer::Analyzer>,
     edited: bool,
 }
 
@@ -279,6 +355,14 @@ impl Studio {
             self.doc.path()
         };
         let filename = path.file_name().unwrap_or_default().to_string_lossy();
+        let analyzer_path = rust.then(|| path.to_path_buf());
+        let diagnostics = if rust {
+            self.analyzer
+                .as_ref()
+                .map_or_else(Vec::new, |a| a.diagnostics(&self.doc.current.rust))
+        } else {
+            Vec::new()
+        };
         let err = self.doc.current.error.as_ref().map(ToString::to_string);
         let invalid = err.is_some() && !rust;
         strip(BACK, 16, 10).show(ui, |ui| {
@@ -296,6 +380,58 @@ impl Studio {
                     ui.label(text("  /  Rust 2024", 13., LINE));
                 }
             });
+            if let Some(path) = analyzer_path {
+                ui.horizontal(|ui| {
+                    if let Some(analyzer) = &self.analyzer {
+                        ui.label(text(analyzer.badge(), 13., LINE));
+                        if ui.link("Отключить").clicked() {
+                            self.analyzer = None;
+                        }
+                    } else if ui
+                        .link("Включить анализ Cargo")
+                        .on_hover_text(
+                            "Только для проекта, которому вы доверяете. Нужен rust-analyzer.",
+                        )
+                        .clicked()
+                    {
+                        match analyzer::Analyzer::start(path, ui.ctx().clone()) {
+                            Ok(server) => self.analyzer = Some(server),
+                            Err(error) => {
+                                self.status = format!("Не удалось запустить rust-analyzer: {error}")
+                            }
+                        }
+                    }
+                });
+                if let Some(diagnostic) = diagnostics
+                    .iter()
+                    .find(|d| d.error)
+                    .or_else(|| diagnostics.first())
+                {
+                    ui.horizontal_wrapped(|ui| {
+                        let label = format!(
+                            "Rust · строка {} · {} · всего: {}",
+                            diagnostic.line,
+                            diagnostic.message.lines().next().unwrap_or_default(),
+                            diagnostics.len()
+                        );
+                        if ui
+                            .link(text(
+                                label,
+                                13.,
+                                if diagnostic.error {
+                                    C::from_rgb(255, 162, 162)
+                                } else {
+                                    LINE
+                                },
+                            ))
+                            .on_hover_text(&diagnostic.message)
+                            .clicked()
+                        {
+                            self.jump = Some(diagnostic.line);
+                        }
+                    });
+                }
+            }
             if invalid && let Some(message) = err {
                 ui.horizontal_wrapped(|ui| {
                     if ui
@@ -385,7 +521,8 @@ impl Studio {
                                 .current
                                 .error
                                 .as_ref()
-                                .is_some_and(|e| e.line == n + 1);
+                                .is_some_and(|e| e.line == n + 1)
+                            || diagnostics.iter().any(|d| d.error && d.line == n + 1);
                         let focus = self.line == Some(n + 1);
                         if flagged || focus {
                             p.rect_filled(
@@ -430,6 +567,7 @@ impl Studio {
                                 rust,
                                 plan: &self.doc.current.draft.plan,
                                 rust_source: &self.doc.current.rust,
+                                analyzer: self.analyzer.as_ref().filter(|_| rust),
                                 edited: changed,
                             },
                         );

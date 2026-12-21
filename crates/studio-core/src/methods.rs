@@ -1,4 +1,4 @@
-use crate::{FormPlan, Kind};
+use crate::{EventKind, FormPlan, Kind};
 use std::io;
 use syn::{ImplItem, Item, Type};
 
@@ -22,7 +22,12 @@ pub fn initial(plan: &FormPlan) -> String {
     }
 }
 
-pub fn locate_or_add(code: &mut String, name: &str, typed: bool) -> io::Result<(usize, bool)> {
+pub fn locate_or_add(
+    code: &mut String,
+    name: &str,
+    event: EventKind,
+    typed: bool,
+) -> io::Result<(usize, bool)> {
     if !rui_compiler::valid_name(name) {
         return Err(io::Error::other("Недопустимое имя обработчика"));
     }
@@ -52,7 +57,7 @@ pub fn locate_or_add(code: &mut String, name: &str, typed: bool) -> io::Result<(
                     "Метод {name} объявлен несколько раз"
                 )));
             }
-            if !rui_compiler::signature_matches(&f.sig, typed) {
+            if !rui_compiler::event_signature_matches(&f.sig, event, typed) {
                 return Err(io::Error::other(format!(
                     "E030 · Сигнатура {name} не совпадает с событием. Метод оставлен без изменений"
                 )));
@@ -69,12 +74,17 @@ pub fn locate_or_add(code: &mut String, name: &str, typed: bool) -> io::Result<(
     code.push_str("\nimpl Form {\n");
     let line = code.lines().count() + 1;
     let arg = if typed {
-        ", _event: rui_runtime::ClickEvent"
+        format!(", event: rui_runtime::{}", event.rust_type())
+    } else {
+        String::new()
+    };
+    let body = if typed {
+        "        let _ = &event;\n"
     } else {
         ""
     };
     code.push_str(&format!(
-        "    fn {name}(&mut self{arg}) {{\n        // Добавьте действие кнопки\n    }}\n}}\n"
+        "    fn {name}(&mut self{arg}) {{\n{body}        // Добавьте действие\n    }}\n}}\n"
     ));
     Ok((line, true))
 }

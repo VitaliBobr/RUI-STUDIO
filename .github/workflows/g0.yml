@@ -19,6 +19,10 @@ jobs:
         with:
           persist-credentials: false
       - run: sh ci/check.sh
+      - name: Exercise rust-analyzer through Studio controls
+        run: |
+          rustup component add rust-analyzer rust-src
+          cargo test --release --locked -p rui-studio analyzer_ui_tests:: -- --ignored --nocapture
   windows:
     runs-on: windows-2025
     timeout-minutes: 35
@@ -36,3 +40,8 @@ jobs:
         run: cargo run --locked -p rui-greeting -- --smoke
       - name: Exercise Studio build and run path
         run: cargo test --locked -p rui-studio tests::build_button -- --ignored --exact
+
+      - name: Exercise rust-analyzer through Studio controls
+        run: |
+          rustup component add rust-analyzer rust-src
+          cargo test --locked -p rui-studio analyzer_ui_tests:: -- --ignored --nocapture

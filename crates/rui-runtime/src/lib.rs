@@ -1,6 +1,6 @@
 //! Runtime shared by generated code and the Studio preview. No windowing dependency.
 use rui_model::{DeclKey, FormPlan, Kind};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 mod ownership;
 pub use ownership::{DynamicId, FormId, RequestId, Runtime, Stale};
 
@@ -186,6 +186,35 @@ pub struct Modifiers {
     pub alt: bool,
     pub command: bool,
 }
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChangeValue {
+    Text(String),
+    Checked(bool),
+    Value(u8),
+}
+
+#[derive(Debug, Clone)]
+pub struct ChangeEvent {
+    pub sender: DeclKey,
+    pub previous: ChangeValue,
+    pub value: ChangeValue,
+}
+
+#[derive(Debug, Clone)]
+pub struct SubmitEvent {
+    pub sender: DeclKey,
+    pub text: String,
+    pub frame: u64,
+    pub input: u64,
+}
+
+#[derive(Debug, Clone)]
+pub enum FormEvent {
+    Click(ClickEvent),
+    Change(ChangeEvent),
+    Submit(SubmitEvent),
+}
+
 /// One queue per live form. The slot owner drops it when the form closes.
 #[derive(Default)]
 pub struct Pending {
@@ -193,6 +222,7 @@ pub struct Pending {
     edits: BTreeMap<DeclKey, String>,
     seen: HashSet<(u64, u64, DeclKey)>,
     clicks: Vec<ClickEvent>,
+    submits: BTreeSet<(u64, u64, DeclKey)>,
 }
 impl Pending {
     pub fn change(&mut self, key: DeclKey, v: u8) {
@@ -221,8 +251,14 @@ impl Pending {
             self.clicks.push(event);
         }
     }
+    pub fn submit(&mut self, frame: u64, input: u64, sender: DeclKey) {
+        self.submits.insert((frame, input, sender));
+    }
     pub fn is_empty(&self) -> bool {
-        self.values.is_empty() && self.edits.is_empty() && self.clicks.is_empty()
+        self.values.is_empty()
+            && self.edits.is_empty()
+            && self.clicks.is_empty()
+            && self.submits.is_empty()
     }
     /// Last text per key wins. Only dispatch after all drawing borrows have ended.
     pub fn commit(
@@ -231,7 +267,7 @@ impl Pending {
         fields: &mut dyn Fields,
         anonymous: &mut Anonymous,
     ) -> Vec<String> {
-        self.dispatch(plan, fields, anonymous)
+        self.dispatch_events(plan, fields, anonymous)
             .into_iter()
             .map(|(name, _)| name)
             .collect()
@@ -242,42 +278,136 @@ impl Pending {
         fields: &mut dyn Fields,
         anonymous: &mut Anonymous,
     ) -> Vec<(String, ClickEvent)> {
+        self.dispatch_events(plan, fields, anonymous)
+            .into_iter()
+            .filter_map(|(name, event)| {
+                if let FormEvent::Click(event) = event {
+                    Some((name, event))
+                } else {
+                    None
+                }
+            })
+            .collect()
+    }
+
+    /// Apply all edits, then emit changes in document order, submits in input
+    /// order, and clicks in their original order. Unchanged values do not fire.
+    pub fn dispatch_events(
+        self,
+        plan: &FormPlan,
+        fields: &mut dyn Fields,
+        anonymous: &mut Anonymous,
+    ) -> Vec<(String, FormEvent)> {
+        let mut events = Vec::new();
+        let mut nodes = BTreeMap::new();
         for (index, n) in plan.children.iter().enumerate() {
-            if matches!(
+            let Some(key) = plan.key(index) else { continue };
+            let current_value = |fields: &dyn Fields, anonymous: &Anonymous| {
+                n.name
+                    .as_deref()
+                    .and_then(|name| fields.value(name))
+                    .or_else(|| anonymous.value(&key))
+                    .unwrap_or(n.value)
+            };
+            let before_after = if matches!(
                 n.kind,
                 Kind::Checkbox | Kind::Slider | Kind::ComboBox | Kind::RadioButton
-            ) && let Some(key) = plan.key(index)
-                && let Some(v) = self.values.get(&key)
+            ) && let Some(v) = self.values.get(&key)
             {
-                let v = (*v).min(if n.kind == Kind::Checkbox { 1 } else { 100 });
-                if let Some(name) = &n.name {
-                    fields.set_value(name, v);
-                } else {
-                    anonymous.1.insert(key, v);
+                let previous = current_value(fields, anonymous);
+                let mut value = (*v).min(if n.kind == Kind::Checkbox { 1 } else { 100 });
+                if matches!(n.kind, Kind::ComboBox | Kind::RadioButton) {
+                    let text = n
+                        .name
+                        .as_deref()
+                        .and_then(|name| fields.get(name))
+                        .unwrap_or(&n.text);
+                    value = value.min(text.split('|').count().saturating_sub(1).min(100) as u8);
                 }
-            }
-            if n.kind == Kind::TextBox
-                && let Some(key) = plan.key(index)
+                if let Some(name) = &n.name {
+                    fields.set_value(name, value);
+                } else {
+                    anonymous.1.insert(key.clone(), value);
+                }
+                let actual = current_value(fields, anonymous);
+                let as_value = |v| {
+                    if n.kind == Kind::Checkbox {
+                        ChangeValue::Checked(v != 0)
+                    } else {
+                        ChangeValue::Value(v)
+                    }
+                };
+                Some((as_value(previous), as_value(actual)))
+            } else if n.kind == Kind::TextBox
                 && let Some(text) = self.edits.get(&key)
             {
+                let previous = n
+                    .name
+                    .as_deref()
+                    .and_then(|name| fields.get(name))
+                    .or_else(|| anonymous.get(&key))
+                    .unwrap_or(&n.text)
+                    .to_owned();
                 if let Some(name) = &n.name {
                     fields.set(name, text.clone());
                 } else {
-                    anonymous.0.insert(key, text.clone());
+                    anonymous.0.insert(key.clone(), text.clone());
                 }
+                let actual = n
+                    .name
+                    .as_deref()
+                    .and_then(|name| fields.get(name))
+                    .or_else(|| anonymous.get(&key))
+                    .unwrap_or(&n.text)
+                    .to_owned();
+                Some((ChangeValue::Text(previous), ChangeValue::Text(actual)))
+            } else {
+                None
+            };
+            if let Some(binding) = &n.on_change
+                && let Some((previous, value)) = before_after
+                && previous != value
+            {
+                events.push((
+                    binding.handler.clone(),
+                    FormEvent::Change(ChangeEvent {
+                        sender: key.clone(),
+                        previous,
+                        value,
+                    }),
+                ));
+            }
+            nodes.insert(key, n);
+        }
+        for (frame, input, sender) in self.submits {
+            if let Some(n) = nodes.get(&sender).filter(|n| n.kind == Kind::TextBox)
+                && let Some(binding) = &n.on_submit
+            {
+                let text = n
+                    .name
+                    .as_deref()
+                    .and_then(|name| fields.get(name))
+                    .or_else(|| anonymous.get(&sender))
+                    .unwrap_or(&n.text)
+                    .to_owned();
+                events.push((
+                    binding.handler.clone(),
+                    FormEvent::Submit(SubmitEvent {
+                        sender,
+                        text,
+                        frame,
+                        input,
+                    }),
+                ));
             }
         }
-        self.clicks
-            .into_iter()
-            .filter_map(|event| {
-                let key = &event.sender;
-                let (_, n) =
-                    plan.children.iter().enumerate().find(|(i, n)| {
-                        n.kind == Kind::Button && plan.key(*i).as_ref() == Some(key)
-                    })?;
-                Some((n.handler.clone()?, event))
-            })
-            .collect()
+        events.extend(self.clicks.into_iter().filter_map(|event| {
+            let node = nodes
+                .get(&event.sender)
+                .filter(|n| n.kind == Kind::Button)?;
+            Some((node.handler.clone()?, FormEvent::Click(event)))
+        }));
+        events
     }
 }
 

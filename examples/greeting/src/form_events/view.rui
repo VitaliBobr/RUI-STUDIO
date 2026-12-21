@@ -1,0 +1,7 @@
+Window FormEvents "Form events" {
+    Column {
+        TextBox entry placeholder="Type here" on_change=changed(event) on_submit=submitted(event)
+        Checkbox enabled "Enabled" on_change=toggled(event)
+        Button done "Done" -> done
+    }
+}

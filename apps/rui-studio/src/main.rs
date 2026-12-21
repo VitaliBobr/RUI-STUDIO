@@ -4,8 +4,9 @@ use egui::{
 };
 use rui_egui::{BLUE, BORDER, INK, Mode};
 use rui_runtime::{Anonymous, Pending, Preview};
-use studio_core::{Document, Draft, Kind, MAX_NODES};
+use studio_core::{Document, Draft, EventKind, Kind, MAX_NODES};
 mod actions;
+mod analyzer;
 mod build;
 mod canvas;
 mod editor;
@@ -67,7 +68,9 @@ struct Studio {
     line: Option<usize>,
     jump: Option<usize>,
     editor_epoch: u64,
+    analyzer: Option<analyzer::Analyzer>,
     method: Option<usize>,
+    event_method: Option<(usize, EventKind)>,
     tab: Tab,
     status: String,
     preview: Preview,
@@ -96,7 +99,9 @@ impl Studio {
             line: None,
             jump: None,
             method: None,
+            event_method: None,
             editor_epoch: 0,
+            analyzer: None,
             builds: Default::default(),
             dialog: Default::default(),
             amount: 2,
@@ -147,7 +152,10 @@ impl Studio {
         }
     }
     fn open_method(&mut self, i: usize) {
-        match self.doc.handler(i) {
+        self.open_event_method(i, EventKind::Click);
+    }
+    fn open_event_method(&mut self, i: usize, event: EventKind) {
+        match self.doc.event_handler(i, event) {
             Ok(pos) => {
                 self.line = Some(pos.line);
                 self.jump = self.line;
@@ -499,7 +507,12 @@ impl Studio {
                                         );
                                         self.tools.menu(ui);
                                     } else {
-                                        inspector(ui, &mut self.doc.current.draft, &mut self.method)
+                                        inspector(
+                                            ui,
+                                            &mut self.doc.current.draft,
+                                            &mut self.method,
+                                            &mut self.event_method,
+                                        )
                                     }
                                 },
                             );
@@ -552,6 +565,10 @@ impl Studio {
         }
         if let Some(i) = self.method.take() {
             self.open_method(i);
+            ctx.request_repaint();
+        }
+        if let Some((i, event)) = self.event_method.take() {
+            self.open_event_method(i, event);
             ctx.request_repaint();
         }
         if self.drag.is_some() {
@@ -633,3 +650,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod analyzer_ui_tests;

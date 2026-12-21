@@ -11,11 +11,15 @@
   cargo build --locked -p rui-studio -p rui-cli
   cargo run --locked -p rui-greeting -- --smoke
   cargo test --locked -p rui-studio tests::build_button -- --ignored --exact
+  rustup component add rust-analyzer rust-src
+  cargo test --locked -p rui-studio analyzer_ui_tests:: -- --ignored --nocapture
   ```
 
-  Последняя команда открывает форму в тестовом интерфейсе, нажимает кнопку
+  Тест `build_button` открывает форму в тестовом интерфейсе, нажимает кнопку
   «Собрать» и проверяет, что полученный исполняемый файл запускается в
-  режиме `--smoke`. Это не проверка реального окна Windows.
+  режиме `--smoke`. Тест анализатора включает его в интерфейсе, принимает
+  подсказку из другого модуля и проверяет диагностику несохранённого текста.
+  Эти тесты не заменяют проверку реального окна Windows.
 
 ## Проверка в графическом сеансе
 

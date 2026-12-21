@@ -215,7 +215,39 @@ fn number(ui: &mut Ui, label: &str, value: &mut u8) {
     });
 }
 
-pub(super) fn inspector(ui: &mut Ui, d: &mut Draft, method: &mut Option<usize>) {
+fn event_binding(
+    ui: &mut Ui,
+    property: &str,
+    payload: &str,
+    binding: &mut Option<studio_core::EventBinding>,
+) -> bool {
+    let mut name = binding
+        .as_ref()
+        .map(|b| b.handler.clone())
+        .unwrap_or_default();
+    let mut typed = binding.as_ref().is_some_and(|b| b.typed);
+    input(ui, property, &mut name);
+    if !name.is_empty() {
+        ui.checkbox(&mut typed, format!("Передавать {payload}"));
+    }
+    *binding = (!name.is_empty()).then_some(studio_core::EventBinding {
+        handler: name,
+        typed,
+    });
+    let label = if binding.is_some() {
+        "Открыть Rust"
+    } else {
+        "Создать Rust"
+    };
+    ui.button(format!("{label}: {property}")).clicked()
+}
+
+pub(super) fn inspector(
+    ui: &mut Ui,
+    d: &mut Draft,
+    method: &mut Option<usize>,
+    event_method: &mut Option<(usize, EventKind)>,
+) {
     title(ui, "Свойства");
     let len = d.plan.children.len();
     if let Some(i) = d.selected
@@ -252,6 +284,18 @@ pub(super) fn inspector(ui: &mut Ui, d: &mut Draft, method: &mut Option<usize>) 
             }
             if n.kind == Kind::TextBox {
                 input(ui, "Подсказка", &mut n.placeholder);
+            }
+            if matches!(
+                n.kind,
+                Kind::TextBox | Kind::Checkbox | Kind::Slider | Kind::ComboBox | Kind::RadioButton
+            ) && event_binding(ui, "on_change", "ChangeEvent", &mut n.on_change)
+            {
+                *event_method = Some((i, EventKind::Change));
+            }
+            if n.kind == Kind::TextBox
+                && event_binding(ui, "on_submit", "SubmitEvent", &mut n.on_submit)
+            {
+                *event_method = Some((i, EventKind::Submit));
             }
             if n.kind == Kind::Button {
                 let mut h = n.handler.clone().unwrap_or_default();

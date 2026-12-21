@@ -20,6 +20,24 @@ pub struct Painted {
     pub selected: Option<usize>,
     pub drag: Option<usize>,
     pub open_method: Option<usize>,
+    /// Visible drop cells, deepest first when hit-testing a nested Grid.
+    pub grid_cells: Vec<GridCell>,
+}
+
+#[derive(Clone, Copy)]
+pub struct GridCell {
+    pub rect: Rect,
+    pub container: usize,
+    pub position: usize,
+    pub row: usize,
+    pub column: usize,
+    pub accepts_drop: bool,
+}
+
+struct LayoutState {
+    next_container: usize,
+    design: bool,
+    grid_cells: Vec<GridCell>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -37,6 +55,11 @@ pub fn column(
     mode: Mode,
 ) -> Painted {
     let mut result = Painted::default();
+    let mut layout_state = LayoutState {
+        next_container: 1,
+        design: matches!(mode, Mode::Design(_)),
+        grid_cells: vec![],
+    };
     let margin = i8::try_from(plan.padding).unwrap_or(i8::MAX);
     egui::Frame::new().inner_margin(margin).show(ui, |ui| {
         ui.spacing_mut().item_spacing.y = plan.gap.into();
@@ -45,7 +68,7 @@ pub fn column(
         ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::new(1., BORDER);
         ui.visuals_mut().text_edit_bg_color = Some(Color32::from_rgb(250, 251, 254));
         let mut cursor = 0;
-        layout(ui, &plan.layout, &mut |ui| {
+        layout(ui, &plan.layout, &mut layout_state, &mut |ui| {
             let index = cursor;
             cursor += 1;
             let Some(n) = plan.children.get(index) else {
@@ -239,7 +262,15 @@ pub fn column(
                     Kind::TextBox => {
                         let mut text = current.to_owned();
                         let w = if n.fill { full } else { full.min(190.) };
+                        let edit_id = ui.make_persistent_id("text_box");
+                        let submit = mode == Mode::Live && n.on_submit.is_some()
+                            && ui.memory(|m| m.has_focus(edit_id))
+                            && ui.input(|input| input.raw.events.iter().any(|e| matches!(e,
+                                egui::Event::Key { key: egui::Key::Enter, pressed: true, repeat: false, modifiers, .. }
+                                if modifiers.is_none()
+                            )));
                         let edit = egui::TextEdit::singleline(&mut text)
+                            .id(edit_id)
                             .hint_text(n.placeholder.clone())
                             .font(egui::FontId::proportional(16.))
                             .margin(egui::Margin::symmetric(10, 8))
@@ -252,6 +283,9 @@ pub fn column(
                         });
                         if mode == Mode::Live && r.changed() {
                             events.edit(key.clone(), text);
+                        }
+                        if submit && r.lost_focus() {
+                            events.submit(ui.ctx().cumulative_frame_nr(), 0, key.clone());
                         }
                         r
                     }
@@ -295,13 +329,14 @@ pub fn column(
             }
         });
     });
+    result.grid_cells = layout_state.grid_cells;
     if !events.is_empty() {
         ui.ctx().request_repaint();
     }
     result
 }
 
-fn layout(ui: &mut Ui, items: &[Layout], leaf: &mut dyn FnMut(&mut Ui)) {
+fn layout(ui: &mut Ui, items: &[Layout], state: &mut LayoutState, leaf: &mut dyn FnMut(&mut Ui)) {
     for (idx, item) in items.iter().enumerate() {
         let Layout::Group {
             kind,
@@ -313,18 +348,20 @@ fn layout(ui: &mut Ui, items: &[Layout], leaf: &mut dyn FnMut(&mut Ui)) {
             leaf(ui);
             continue;
         };
+        let container = state.next_container;
+        state.next_container += 1;
         ui.push_id(("layout", idx), |ui| {
             let margin = f32::from(*padding).min((ui.available_width() - 1.).max(0.) / 2.);
             egui::Frame::new().inner_margin(margin).show(ui, |ui| {
                 ui.spacing_mut().item_spacing = vec2(f32::from(*gap), f32::from(*gap));
                 match kind {
-                    Container::Column => layout(ui, items, leaf),
+                    Container::Column => layout(ui, items, state, leaf),
                     Container::ScrollArea(height) => {
                         egui::ScrollArea::vertical()
                             .id_salt("scroll")
                             .max_height(f32::from(*height))
                             .auto_shrink([false, true])
-                            .show(ui, |ui| layout(ui, items, leaf));
+                            .show(ui, |ui| layout(ui, items, state, leaf));
                     }
                     Container::Row | Container::Grid(_) => {
                         let count = match kind {
@@ -335,12 +372,21 @@ fn layout(ui: &mut Ui, items: &[Layout], leaf: &mut dyn FnMut(&mut Ui)) {
                         let width = ui.available_width().max(1.);
                         ui.spacing_mut().item_spacing.x =
                             f32::from(*gap).min(width / count as f32 * 0.5);
+                        if state.design && matches!(kind, Container::Grid(_)) {
+                            let grid = GridRows {
+                                container,
+                                count,
+                                items,
+                            };
+                            draw_grid(ui, grid, state, leaf);
+                            return;
+                        }
                         for line in items.chunks(count) {
                             ui.columns(count, |cols| {
                                 for (child, col) in line.iter().zip(cols) {
                                     col.with_layout(
                                         egui::Layout::top_down(egui::Align::Min),
-                                        |ui| layout(ui, std::slice::from_ref(child), leaf),
+                                        |ui| layout(ui, std::slice::from_ref(child), state, leaf),
                                     );
                                 }
                             });
@@ -348,6 +394,81 @@ fn layout(ui: &mut Ui, items: &[Layout], leaf: &mut dyn FnMut(&mut Ui)) {
                     }
                 }
             });
+        });
+    }
+}
+
+struct GridRows<'a> {
+    container: usize,
+    count: usize,
+    items: &'a [Layout],
+}
+
+fn draw_grid(
+    ui: &mut Ui,
+    grid: GridRows<'_>,
+    state: &mut LayoutState,
+    leaf: &mut dyn FnMut(&mut Ui),
+) {
+    let count = grid.count;
+    let items = grid.items;
+    // Keep an extra insertion cell available when the last row is full.
+    for row in 0..=items.len() / count {
+        ui.push_id(("grid_row", row), |ui| {
+            let top = ui.cursor().min.y;
+            let mut cells = Vec::with_capacity(count);
+            let mut bottom = top + 44.;
+            ui.columns(count, |cols| {
+                for (column, col) in cols.iter_mut().enumerate() {
+                    let position = row * count + column;
+                    let range = col.max_rect().x_range();
+                    let name = format!("{} · {}", row + 1, column + 1);
+                    let caption = col.add(
+                        egui::Label::new(
+                            RichText::new(name).small().color(INK.gamma_multiply(0.65)),
+                        )
+                        .truncate(),
+                    );
+                    caption.accessible_name(format!("Ячейка Grid {}, {}", row + 1, column + 1));
+                    if let Some(item) = items.get(position) {
+                        col.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                            layout(ui, std::slice::from_ref(item), state, leaf);
+                        });
+                    } else {
+                        col.add_space(24.);
+                    }
+                    bottom = bottom.max(col.min_rect().bottom());
+                    cells.push((position, column, range));
+                }
+            });
+            for (position, column, x) in cells {
+                let rect = Rect::from_min_max(egui::pos2(x.min, top), egui::pos2(x.max, bottom));
+                let accepts_drop = position <= items.len();
+                ui.painter().rect_stroke(
+                    rect,
+                    3,
+                    Stroke::new(
+                        1.,
+                        if accepts_drop {
+                            BORDER
+                        } else {
+                            BORDER.gamma_multiply(0.45)
+                        },
+                    ),
+                    StrokeKind::Inside,
+                );
+                let rect = rect.intersect(ui.clip_rect());
+                if rect.is_positive() {
+                    state.grid_cells.push(GridCell {
+                        rect,
+                        container: grid.container,
+                        position,
+                        row,
+                        column,
+                        accepts_drop,
+                    });
+                }
+            }
         });
     }
 }

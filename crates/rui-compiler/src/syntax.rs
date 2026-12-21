@@ -122,7 +122,6 @@ struct Property<'a> {
     span: Range<usize>,
 }
 struct Element<'a> {
-    typed: bool,
     tag: Token<'a>,
     name: Option<Token<'a>>,
     props: BTreeMap<&'a str, Property<'a>>,
@@ -139,7 +138,7 @@ impl<'a> Element<'a> {
         if t.raw == "bind" || t.raw == "sync" {
             return Err(t.fail("E005", "Привязки данных не поддерживаются"));
         }
-        if key == "on_click" && !valid_name(t.raw) {
+        if matches!(key, "on_click" | "on_change" | "on_submit") && !valid_name(t.raw) {
             return Err(t.fail("E013", "Недопустимое имя обработчика"));
         }
         self.end = t.span.end;
@@ -192,7 +191,7 @@ impl<'a> Element<'a> {
                 Kind::Image
             }
             "ComboBox" | "RadioButton" => {
-                self.check(&["text", "value", "width"])?;
+                self.check(&["text", "value", "width", "on_change"])?;
                 if self.tag.raw == "ComboBox" {
                     Kind::ComboBox
                 } else {
@@ -204,18 +203,19 @@ impl<'a> Element<'a> {
                 Kind::Label
             }
             "TextBox" => {
-                self.check(&["text", "placeholder", "width"])?;
+                self.check(&["text", "placeholder", "width", "on_change", "on_submit"])?;
                 Kind::TextBox
             }
             "Checkbox" | "CheckBox" => {
-                self.check(&["text", "checked", "width"])?;
+                self.check(&["text", "checked", "width", "on_change"])?;
                 Kind::Checkbox
             }
             "Slider" | "ProgressBar" => {
-                self.check(&["text", "value", "width"])?;
                 if self.tag.raw == "Slider" {
+                    self.check(&["text", "value", "width", "on_change"])?;
                     Kind::Slider
                 } else {
+                    self.check(&["text", "value", "width"])?;
                     Kind::ProgressBar
                 }
             }
@@ -274,8 +274,18 @@ impl<'a> Element<'a> {
         {
             return Err(self.tag.fail("E022", "Нужны данные PNG в hex"));
         }
-        node.typed = self.typed;
-        node.handler = self.value("on_click").map(|t| t.raw.into());
+        let event = |key| {
+            self.value(key).map(|t| rui_model::EventBinding {
+                handler: t.raw.into(),
+                typed: t.span.len() > t.raw.len(),
+            })
+        };
+        if let Some(binding) = event("on_click") {
+            node.typed = binding.typed;
+            node.handler = Some(binding.handler);
+        }
+        node.on_change = event("on_change");
+        node.on_submit = event("on_submit");
         if let Some(t) = self.value("width") {
             node.fill = match t.raw {
                 "fill" => true,
@@ -338,14 +348,14 @@ impl<'a> Parser<'a> {
         if matches!(key.raw, "x" | "y" | "position") {
             return Err(key.fail("E023", "Координаты допустимы только внутри Canvas"));
         }
-        let value = if key.raw == "on_click" {
-            self.event(e, value)?
+        let value = if matches!(key.raw, "on_click" | "on_change" | "on_submit") {
+            self.event(value)?
         } else {
             value
         };
         e.put(key.raw, key.span.start, value)
     }
-    fn event(&mut self, e: &mut Element<'a>, mut method: Token<'a>) -> Result<Token<'a>> {
+    fn event(&mut self, mut method: Token<'a>) -> Result<Token<'a>> {
         let bad = || error(method.line, "E025", "Разрешён только аргумент (event)");
         if self.is("(") {
             self.take()?;
@@ -361,7 +371,6 @@ impl<'a> Parser<'a> {
                 return Err(bad());
             }
             method.span.end = end.span.end;
-            e.typed = true;
         }
         if self.is(";") || self.is("(") {
             return Err(bad());
@@ -375,7 +384,6 @@ impl<'a> Parser<'a> {
         }
         let line = tag.line;
         let mut e = Element {
-            typed: false,
             end: tag.span.end,
             insert: tag.span.end,
             tag,
@@ -437,7 +445,7 @@ impl<'a> Parser<'a> {
             if method.line != line {
                 return Err(arrow.fail("E025", "Требуется имя метода"));
             }
-            let method = self.event(&mut e, method)?;
+            let method = self.event(method)?;
             e.put("on_click", arrow.span.start, method)?;
         }
         if self.is("{") {
@@ -482,7 +490,6 @@ fn syntax(source: &str) -> Result<Element<'_>> {
         tag.raw = "Column";
         let children = std::mem::take(&mut root.children);
         root.children.push(Element {
-            typed: false,
             tag,
             name: None,
             props: BTreeMap::new(),
@@ -532,14 +539,15 @@ pub fn parse(source: &str) -> Result<FormPlan> {
     let layout = collect(col, &mut children, &mut names, &mut budget)?;
     let mut sig = BTreeMap::new();
     for (index, n) in children.iter().enumerate() {
-        if let Some(h) = &n.handler
-            && sig.insert(h, n.typed).is_some_and(|v| v != n.typed)
-        {
-            return Err(error(
-                node_line(source, index).unwrap_or(1),
-                "E030",
-                format!("Несовместимые сигнатуры {h}"),
-            ));
+        for (kind, name, typed) in n.events() {
+            let expected = typed.then_some(kind);
+            if sig.insert(name, expected).is_some_and(|v| v != expected) {
+                return Err(error(
+                    node_line(source, index).unwrap_or(1),
+                    "E030",
+                    format!("Несовместимые сигнатуры {name}"),
+                ));
+            }
         }
     }
     Ok(FormPlan {
@@ -602,6 +610,24 @@ impl Edits {
                 "width",
                 Some(if new.fill { "fill" } else { "auto" }.into()),
             );
+        }
+        for (key, before, after) in [
+            ("on_change", &old.on_change, &new.on_change),
+            ("on_submit", &old.on_submit, &new.on_submit),
+        ] {
+            if before != after {
+                self.prop(
+                    e,
+                    key,
+                    after.as_ref().map(|b| {
+                        if b.typed {
+                            format!("{}(event)", b.handler)
+                        } else {
+                            b.handler.clone()
+                        }
+                    }),
+                );
+            }
         }
         if old.handler != new.handler || old.typed != new.typed {
             self.prop(
@@ -944,6 +970,11 @@ pub enum Destination {
     Before(usize),
     After(usize),
     Inside(usize),
+    /// A zero-based position among a grid's direct children, after removing moved controls.
+    GridCell {
+        container: usize,
+        position: usize,
+    },
 }
 fn groups<'a, 's>(e: &'a Element<'s>, out: &mut Vec<&'a Element<'s>>) {
     out.push(e);
@@ -1059,6 +1090,30 @@ pub fn transfer(
                 )
             }
             Destination::Before(i) => (flat.get(i).ok_or_else(ambiguous)?.tag.span.start, false),
+            Destination::GridCell {
+                container,
+                position,
+            } => {
+                let mut all = vec![];
+                groups(col, &mut all);
+                let grid = all
+                    .get(container)
+                    .filter(|e| e.tag.raw == "Grid")
+                    .ok_or_else(ambiguous)?;
+                let removed: BTreeSet<_> = remove
+                    .iter()
+                    .filter_map(|&i| flat.get(i).map(|e| e.tag.span.start))
+                    .collect();
+                match grid
+                    .children
+                    .iter()
+                    .filter(|e| !removed.contains(&e.tag.span.start))
+                    .nth(position)
+                {
+                    Some(anchor) => (anchor.tag.span.start, false),
+                    None => (grid.close.ok_or_else(ambiguous)?, true),
+                }
+            }
             Destination::After(i) => (block(flat.get(i).ok_or_else(ambiguous)?, source).end, false),
         };
         let index = flat
@@ -1083,10 +1138,10 @@ pub fn transfer(
         };
         let body = lines.join(&format!("{nl}{indent}"));
         let text = match target {
-            Destination::Before(_) => format!("{body}{nl}{pad}"),
             Destination::After(_) => format!("{nl}{pad}{body}"),
-            Destination::Inside(_) if lead.trim().is_empty() => format!("    {body}{nl}{pad}"),
-            Destination::Inside(_) => format!("{nl}{indent}{body}{nl}{pad}"),
+            _ if !extra => format!("{body}{nl}{pad}"),
+            _ if lead.trim().is_empty() => format!("    {body}{nl}{pad}"),
+            _ => format!("{nl}{indent}{body}{nl}{pad}"),
         };
         edits.0.push((at..at, text));
     }

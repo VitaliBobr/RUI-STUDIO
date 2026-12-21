@@ -221,3 +221,35 @@ fn typed_event_and_manifest() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(d.preflight().err().map(|e| e.code), Some("E040"));
     Ok(())
 }
+
+#[test]
+fn creates_and_opens_handlers_without_changing_other_event_bindings()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = Temp::dir("event-navigation")?;
+    let mut doc = Document::open(
+        dir.0.join("Demo.rui"),
+        "Window Demo { TextBox entry on_change=edit }",
+    )?;
+    let changed = doc.event_handler(0, EventKind::Change)?;
+    assert_eq!(changed.name, "edit");
+    assert!(changed.created);
+    let submitted = doc.event_handler(0, EventKind::Submit)?;
+    assert_eq!(submitted.name, "entry_submit");
+    assert!(submitted.created);
+    assert!(doc.current.rust.contains("fn edit(&mut self)"));
+    assert!(
+        doc.current
+            .rust
+            .contains("fn entry_submit(&mut self, event: rui_runtime::SubmitEvent)")
+    );
+    assert!(
+        doc.current
+            .source
+            .contains("on_change=edit on_submit=entry_submit(event)")
+    );
+    assert!(!doc.event_handler(0, EventKind::Change)?.created);
+    assert!(!doc.event_handler(0, EventKind::Submit)?.created);
+    assert!(doc.handler(0).is_err());
+    doc.preflight()?;
+    Ok(())
+}

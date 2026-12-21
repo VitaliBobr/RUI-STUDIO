@@ -225,7 +225,7 @@ struct Function<'a> {
     receiver: bool,
     owner: Option<&'a str>,
     takes_args: bool,
-    handler: bool,
+    handlers: Vec<rui_model::EventKind>,
 }
 
 fn matching(tokens: &[Token<'_>], open: usize, ends: (&str, &str)) -> Option<usize> {
@@ -320,11 +320,22 @@ fn functions<'a>(tokens: &[Token<'a>], source: &'a str) -> Vec<Function<'a>> {
                     })
                     .last()
                     .map_or(token.start, |t| t.start);
-                let handler = owner == Some("Form")
-                    && source
+                let handlers = if owner == Some("Form") {
+                    source
                         .get(sig_start..end)
                         .and_then(|raw| syn::parse_str::<syn::Signature>(raw).ok())
-                        .is_some_and(|sig| rui_compiler::signature_matches(&sig, takes_args));
+                        .map_or_else(Vec::new, |sig| {
+                            use rui_model::EventKind::*;
+                            [Click, Change, Submit]
+                                .into_iter()
+                                .filter(|kind| {
+                                    rui_compiler::event_signature_matches(&sig, *kind, takes_args)
+                                })
+                                .collect()
+                        })
+                } else {
+                    Vec::new()
+                };
                 result.push(Function {
                     name: id.text,
                     signature,
@@ -333,7 +344,7 @@ fn functions<'a>(tokens: &[Token<'a>], source: &'a str) -> Vec<Function<'a>> {
                     receiver,
                     owner,
                     takes_args,
-                    handler,
+                    handlers,
                 });
             }
             _ => {}
@@ -521,6 +532,70 @@ fn method_owner<'a>(path: &[&str], bindings: &[Binding<'a>]) -> Option<&'a str> 
     bindings.iter().find(|b| b.name == *receiver)?.ty
 }
 
+fn event_members(path: &[&str], bindings: &[Binding<'_>]) -> Vec<Candidate> {
+    let member_type = match path {
+        [.., receiver, ".", "sender", "."]
+            if matches!(
+                bindings
+                    .iter()
+                    .find(|b| b.name == *receiver)
+                    .and_then(|b| b.ty),
+                Some("ClickEvent" | "ChangeEvent" | "SubmitEvent")
+            ) =>
+        {
+            Some("DeclKey")
+        }
+        [.., receiver, ".", "modifiers", "."]
+            if bindings
+                .iter()
+                .find(|b| b.name == *receiver)
+                .and_then(|b| b.ty)
+                == Some("ClickEvent") =>
+        {
+            Some("Modifiers")
+        }
+        _ => method_owner(path, bindings),
+    };
+    let members: &[(&str, &str)] = match member_type {
+        Some("ClickEvent") => &[
+            ("sender", "DeclKey · источник события"),
+            ("frame", "u64 · кадр"),
+            ("input", "u64 · номер ввода"),
+            ("time", "f64 · время"),
+            ("device", "Device · тип устройства"),
+            ("modifiers", "Modifiers · клавиши-модификаторы"),
+            ("position", "Option<[f32; 2]> · координаты"),
+            ("button", "Option<PointerButton> · кнопка указателя"),
+        ],
+        Some("ChangeEvent") => &[
+            ("sender", "DeclKey · источник события"),
+            ("previous", "ChangeValue · прежнее значение"),
+            ("value", "ChangeValue · новое значение"),
+        ],
+        Some("SubmitEvent") => &[
+            ("sender", "DeclKey · источник события"),
+            ("text", "String · отправленный текст"),
+            ("frame", "u64 · кадр"),
+            ("input", "u64 · номер ввода"),
+        ],
+        Some("DeclKey") => &[
+            ("local", "String · имя элемента"),
+            ("form", "String · имя формы"),
+        ],
+        Some("Modifiers") => &[
+            ("shift", "bool"),
+            ("ctrl", "bool"),
+            ("alt", "bool"),
+            ("command", "bool"),
+        ],
+        _ => &[],
+    };
+    members
+        .iter()
+        .map(|(name, detail)| Candidate::plain(name, detail))
+        .collect()
+}
+
 fn rust_candidates(
     prefix: &[Token<'_>],
     plan: &FormPlan,
@@ -532,7 +607,7 @@ fn rust_candidates(
     }
     let locals = bindings(prefix, decls);
     if path.last() == Some(&".") {
-        let mut out = Vec::new();
+        let mut out = event_members(&path, &locals);
         if path.ends_with(&["self", "."]) {
             out.extend([
                 Candidate::plain("ui", "компоненты формы"),
@@ -608,17 +683,37 @@ fn rui_candidates(prefix: &[Token<'_>], source: &str, start: usize, rust: &str) 
             names(TAGS)
         };
     };
-    if segment.ends_with(&["->"]) || segment.ends_with(&["on_click", "="]) {
+    use rui_model::EventKind;
+    let change = matches!(
+        tag,
+        "TextBox" | "Checkbox" | "CheckBox" | "Slider" | "ComboBox" | "RadioButton"
+    );
+    let event = if segment.ends_with(&["->"]) || segment.ends_with(&["on_click", "="]) {
         if tag != "Button" {
             return Vec::new();
         }
+        Some(EventKind::Click)
+    } else if segment.ends_with(&["on_change", "="]) {
+        if !change {
+            return Vec::new();
+        }
+        Some(EventKind::Change)
+    } else if segment.ends_with(&["on_submit", "="]) {
+        if tag != "TextBox" {
+            return Vec::new();
+        }
+        Some(EventKind::Submit)
+    } else {
+        None
+    };
+    if let Some(kind) = event {
         let tokens: Vec<_> = lex(rust, true)
             .into_iter()
             .filter(|t| t.class != Class::Comment)
             .collect();
         return functions(&tokens, rust)
             .into_iter()
-            .filter(|f| f.handler)
+            .filter(|f| f.handlers.contains(&kind))
             .map(|f| {
                 let mut c = Candidate::plain(f.name, &f.signature);
                 if f.takes_args {
@@ -642,9 +737,10 @@ fn rui_candidates(prefix: &[Token<'_>], source: &str, start: usize, rust: &str) 
         "Column" | "Row" => &["gap", "padding"],
         "Grid" => &["columns", "gap", "padding"],
         "ScrollArea" => &["height", "gap", "padding"],
-        "TextBox" => &["placeholder", "text", "width"],
-        "Checkbox" | "CheckBox" => &["checked", "text", "width"],
-        "Slider" | "ProgressBar" | "ComboBox" | "RadioButton" => &["value", "text", "width"],
+        "TextBox" => &["placeholder", "text", "width", "on_change", "on_submit"],
+        "Checkbox" | "CheckBox" => &["checked", "text", "width", "on_change"],
+        "Slider" | "ComboBox" | "RadioButton" => &["value", "text", "width", "on_change"],
+        "ProgressBar" => &["value", "text", "width"],
         "Button" => &["on_click", "text", "width"],
         "Image" | "Label" => &["text", "width"],
         _ => &[],
@@ -920,6 +1016,78 @@ mod tests {
         assert_eq!(hints("Button reset on_click=re¦", false, rust), ["reset"]);
         assert!(hints("Label save -> sa¦", false, rust).is_empty());
         assert!(hints("Checkbox active checked=true ch¦", false, rust).is_empty());
+    }
+
+    #[test]
+    fn suggests_the_right_typed_form_handler() {
+        let rust = "impl Form {
+            fn apply_change(&mut self, e: rui_runtime::ChangeEvent) {}
+            fn apply_submit(&mut self, e: rui_runtime::SubmitEvent) {}
+        }";
+        assert_eq!(
+            hints("TextBox name on_change=app¦", false, rust),
+            ["apply_change"]
+        );
+        assert_eq!(
+            hints(
+                "TextBox name on_change=apply_change(event) on_s¦",
+                false,
+                rust
+            ),
+            ["on_submit"]
+        );
+        assert_eq!(
+            hints("TextBox name on_submit=app¦", false, rust),
+            ["apply_submit"]
+        );
+        assert!(hints("Slider volume on_submit=app¦", false, rust).is_empty());
+    }
+
+    #[test]
+    fn completes_event_payload_fields_for_any_parameter_name() {
+        assert_eq!(
+            hints(
+                "impl Form { fn clicked(&mut self, e: rui_runtime::ClickEvent) { e.mo¦",
+                true,
+                ""
+            ),
+            ["modifiers"]
+        );
+        assert_eq!(
+            hints(
+                "impl Form { fn clicked(&mut self, e: rui_runtime::ClickEvent) { e.modifiers.ct¦",
+                true,
+                ""
+            ),
+            ["ctrl"]
+        );
+        assert_eq!(
+            hints(
+                "impl Form { fn changed(&mut self, change: rui_runtime::ChangeEvent) { change.pr¦",
+                true,
+                ""
+            ),
+            ["previous"]
+        );
+        assert_eq!(
+            hints(
+                "impl Form { fn save(&mut self, submitted: &rui_runtime::SubmitEvent) { submitted.te¦",
+                true,
+                ""
+            ),
+            ["text"]
+        );
+        assert_eq!(
+            hints(
+                "impl Form { fn save(&mut self, submitted: rui_runtime::SubmitEvent) { submitted.sender.¦",
+                true,
+                ""
+            ),
+            ["local", "form"]
+        );
+        assert!(
+            hints("impl Form { fn save(&mut self, e: rui_runtime::SubmitEvent) { let e: u8 = 0; e.te¦", true, "").is_empty()
+        );
     }
 
     #[test]

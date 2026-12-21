@@ -32,6 +32,28 @@ impl Kind {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum EventKind {
+    Click,
+    Change,
+    Submit,
+}
+impl EventKind {
+    pub fn rust_type(self) -> &'static str {
+        match self {
+            Self::Click => "ClickEvent",
+            Self::Change => "ChangeEvent",
+            Self::Submit => "SubmitEvent",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EventBinding {
+    pub handler: String,
+    pub typed: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Node {
     pub kind: Kind,
@@ -42,9 +64,31 @@ pub struct Node {
     pub fill: bool,
     pub handler: Option<String>,
     pub typed: bool,
+    pub on_change: Option<EventBinding>,
+    pub on_submit: Option<EventBinding>,
 }
 
 impl Node {
+    pub fn event(&self, kind: EventKind) -> Option<(&str, bool)> {
+        match kind {
+            EventKind::Click => Some((self.handler.as_deref()?, self.typed)),
+            EventKind::Change => self
+                .on_change
+                .as_ref()
+                .map(|b| (b.handler.as_str(), b.typed)),
+            EventKind::Submit => self
+                .on_submit
+                .as_ref()
+                .map(|b| (b.handler.as_str(), b.typed)),
+        }
+    }
+
+    pub fn events(&self) -> impl Iterator<Item = (EventKind, &str, bool)> {
+        [EventKind::Click, EventKind::Change, EventKind::Submit]
+            .into_iter()
+            .filter_map(|kind| self.event(kind).map(|(name, typed)| (kind, name, typed)))
+    }
+
     pub fn new(kind: Kind) -> Self {
         Self {
             kind,
@@ -55,6 +99,8 @@ impl Node {
             fill: false,
             handler: None,
             typed: false,
+            on_change: None,
+            on_submit: None,
         }
     }
 }

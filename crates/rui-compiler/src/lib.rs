@@ -113,6 +113,20 @@ pub fn format_plan(plan: &FormPlan) -> String {
             if node.fill {
                 s.push_str(" width=fill");
             }
+            for (key, binding) in [
+                ("on_change", &node.on_change),
+                ("on_submit", &node.on_submit),
+            ] {
+                if let Some(binding) = binding {
+                    s.push(' ');
+                    s.push_str(key);
+                    s.push('=');
+                    s.push_str(&binding.handler);
+                    if binding.typed {
+                        s.push_str("(event)");
+                    }
+                }
+            }
             if let Some(name) = &node.handler {
                 s.push_str(" -> ");
                 s.push_str(name);
@@ -156,33 +170,43 @@ pub fn check_methods(source: &str, rust: &str) -> Result<(), Diagnostic> {
         }
     }
     for (i, node) in plan.children.iter().enumerate() {
-        let Some(name) = &node.handler else { continue };
-        let valid = methods.get(name).is_some_and(|v| {
-            v.len() == 1 && v.first().is_some_and(|s| signature_matches(s, node.typed))
-        });
-        if !valid {
-            let arg = if node.typed {
-                ", event: rui_runtime::ClickEvent"
-            } else {
-                ""
-            };
-            return Err(error(
-                node_line(source, i).unwrap_or(1),
-                "E030",
-                format!("В impl Form нужен один метод fn {name}(&mut self{arg})"),
-            ));
+        for (kind, name, typed) in node.events() {
+            let valid = methods.get(name).is_some_and(|v| {
+                v.len() == 1
+                    && v.first()
+                        .is_some_and(|s| event_signature_matches(s, kind, typed))
+            });
+            if !valid {
+                let arg = if typed {
+                    format!(", event: rui_runtime::{}", kind.rust_type())
+                } else {
+                    String::new()
+                };
+                return Err(error(
+                    node_line(source, i).unwrap_or(1),
+                    "E030",
+                    format!("В impl Form нужен один метод fn {name}(&mut self{arg})"),
+                ));
+            }
         }
     }
     Ok(())
 }
 pub fn signature_matches(s: &syn::Signature, typed: bool) -> bool {
+    event_signature_matches(s, rui_model::EventKind::Click, typed)
+}
+pub fn event_signature_matches(
+    s: &syn::Signature,
+    kind: rui_model::EventKind,
+    typed: bool,
+) -> bool {
     s.receiver()
         .is_some_and(|r| r.reference.is_some() && r.mutability.is_some())
         && s.asyncness.is_none()
         && s.unsafety.is_none()
         && s.inputs.len() == 1 + usize::from(typed)
         && (!typed
-            || matches!(s.inputs.last(),Some(syn::FnArg::Typed(a)) if matches!(a.ty.as_ref(),syn::Type::Path(t) if t.path.segments.last().is_some_and(|seg|seg.ident=="ClickEvent"))))
+            || matches!(s.inputs.last(),Some(syn::FnArg::Typed(a)) if matches!(a.ty.as_ref(),syn::Type::Path(t) if t.path.segments.last().is_some_and(|seg|seg.ident==kind.rust_type()))))
 }
 pub fn check_version(dir: &std::path::Path) -> Result<(), Diagnostic> {
     let dir = std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf());

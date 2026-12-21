@@ -68,13 +68,20 @@ impl Studio {
                                     let r = ui.min_rect().intersect(ui.clip_rect());
                                     let items: Vec<_> =
                                         out.hits.iter().map(|hit| hit.interact_rect).collect();
-                                    canvas::drop_target(
+                                    if !grid_drop_target(
                                         ui,
                                         &mut self.tools,
                                         &mut self.drag,
-                                        r,
-                                        &items,
-                                    );
+                                        &out.grid_cells,
+                                    ) {
+                                        canvas::drop_target(
+                                            ui,
+                                            &mut self.tools,
+                                            &mut self.drag,
+                                            r,
+                                            &items,
+                                        );
+                                    }
                                 }
                                 if let Some(i) = out.selected {
                                     self.tools.select(
@@ -120,12 +127,55 @@ impl Studio {
                 if self.tab == Tab::Design {
                     ui.vertical_centered(|ui| {
                         ui.label(text("Перетащите компонент на форму", 14., SUB));
+                        ui.label(text(
+                            "В Grid номер ячейки показывает строку и столбец",
+                            13.,
+                            SUB,
+                        ));
                         ui.label(text("Двойной щелчок по кнопке открывает Rust", 13., SUB));
                     });
                 }
                 ui.add_space(20.);
             });
     }
+}
+
+fn grid_drop_target(
+    ui: &Ui,
+    tools: &mut actions::Tools,
+    drag: &mut Option<Drag>,
+    cells: &[rui_egui::GridCell],
+) -> bool {
+    let Some(action) = *drag else {
+        return false;
+    };
+    let Some(pos) = ui.input(|i| i.pointer.interact_pos()) else {
+        return false;
+    };
+    let Some(cell) = cells.iter().find(|c| c.rect.contains(pos)) else {
+        return false;
+    };
+    if cell.accepts_drop && !ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        ui.painter()
+            .rect_filled(cell.rect, 3, BLUE.gamma_multiply(0.12));
+        ui.painter().rect_stroke(
+            cell.rect,
+            3,
+            Stroke::new(2., BLUE),
+            egui::StrokeKind::Inside,
+        );
+        if ui.input(|i| i.pointer.primary_released()) {
+            tools.action = Some(actions::Action::Drop(
+                action,
+                studio_core::Destination::GridCell {
+                    container: cell.container,
+                    position: cell.position,
+                },
+            ));
+            *drag = None;
+        }
+    }
+    true
 }
 
 pub(super) fn drop_target(

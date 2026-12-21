@@ -77,6 +77,34 @@ fn designer_interaction() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+#[test]
+fn inspector_creates_submit_handler_without_changing_change_handler()
+-> Result<(), Box<dyn std::error::Error>> {
+    let path = std::env::temp_dir().join(format!("rui-event-nav-{}.rui", std::process::id()));
+    let mut doc = Document::open(&path, "Window Demo { TextBox entry on_change=edited }")?;
+    doc.current.draft.selected = Some(0);
+    let mut h = harness(doc);
+    h.get_by_label("Создать Rust: on_submit").click();
+    h.run();
+    assert!(h.state().tab == Tab::Rust);
+    assert!(
+        h.state()
+            .doc
+            .current
+            .source
+            .contains("on_change=edited on_submit=entry_submit(event)")
+    );
+    assert!(
+        h.state()
+            .doc
+            .current
+            .rust
+            .contains("fn entry_submit(&mut self, event: rui_runtime::SubmitEvent)")
+    );
+    assert!(h.state().line.is_some());
+    Ok(())
+}
+
 fn drag(h: &mut Harness<'_, Studio>, from: egui::Pos2, to: egui::Pos2) {
     let press = |pos, pressed| egui::Event::PointerButton {
         pos,
@@ -644,5 +672,89 @@ fn rui_completion_opens_on_typing_and_escape_leaves_editor_keys_alone()
     h.key_press(egui::Key::Enter);
     h.run();
     assert!(h.state().doc.current.source.contains("Checkbox ch\n"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter and RUI_VISUAL_OUTPUT"]
+fn completion_screenshots() -> Result<(), Box<dyn std::error::Error>> {
+    let output = std::env::var_os("RUI_VISUAL_OUTPUT")
+        .map(std::path::PathBuf::from)
+        .ok_or("set RUI_VISUAL_OUTPUT to a directory for the screenshots")?;
+    std::fs::create_dir_all(&output)?;
+    let doc = Document::open(output.join("Visual.rui"), TEMPLATE)?;
+    let mut h = harness(doc);
+
+    h.state_mut().tab = Tab::Rust;
+    h.state_mut().doc.edit_rust(
+        "impl Form {\n    fn greet(&mut self) {\n        let username = self.ui.username.text();\n        self.ui.result.set_".into(),
+    );
+    h.run();
+    h.get_by_label("Код обработчиков Rust").click();
+    h.run();
+    h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::End);
+    h.run();
+    h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::Space);
+    h.run();
+    h.render()?.save(output.join("rust-completion.png"))?;
+
+    h.state_mut().tab = Tab::Source;
+    h.state_mut().doc.edit_source(
+        "Window Visual \"Проверка подсказок\" {\n    Column padding=12 {\n        TextBox username"
+            .into(),
+    );
+    h.run();
+    h.get_by_label("Текст разметки RUI").click();
+    h.run();
+    h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::End);
+    h.run();
+    h.event(egui::Event::Text(" on_".into()));
+    h.run();
+    h.render()?.save(output.join("rui-completion.png"))?;
+
+    let grid = "Window Visual \"Grid: перенос элементов\" {\n Column {\n Grid columns=2 gap=8 {\n Label first \"Первый\"\n Label second \"Второй\"\n Label third \"Третий\"\n }\n Label outside \"Снаружи\"\n }\n}";
+    let mut h = harness(Document::open(output.join("Grid.rui"), grid)?);
+    let from = h.get_by_label("Элемент outside").rect().center();
+    let to = h.get_by_label("Ячейка Grid 2, 2").rect().center();
+    h.event(egui::Event::PointerMoved(from));
+    h.event(egui::Event::PointerButton {
+        pos: from,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: Default::default(),
+    });
+    h.step();
+    h.event(egui::Event::PointerMoved(from.lerp(to, 0.2)));
+    h.step();
+    h.event(egui::Event::PointerMoved(to));
+    h.step();
+    h.render()?.save(output.join("grid-drop.png"))?;
+    Ok(())
+}
+
+#[test]
+fn drag_to_numbered_grid_cell_and_undo() -> Result<(), Box<dyn std::error::Error>> {
+    let source = "Window Test {\n Column {\n Grid columns=2 gap=8 {\n Label first \"Первый\"\n Label second \"Второй\"\n Label third \"Третий\"\n }\n Label outside \"Снаружи\"\n }\n}";
+    let path = std::env::temp_dir().join(format!("rui-grid-cells-{}.rui", std::process::id()));
+    let mut h = harness(Document::open(path, source)?);
+
+    let from = h.get_by_label("Элемент first").rect().center();
+    let to = h.get_by_label("Ячейка Grid 1, 2").rect().center();
+    drag(&mut h, from, to);
+    let form = &h.state().doc.current.draft.plan;
+    assert_eq!(
+        form.children.get(1).and_then(|n| n.name.as_deref()),
+        Some("first")
+    );
+
+    let from = h.get_by_label("Элемент outside").rect().center();
+    let to = h.get_by_label("Ячейка Grid 2, 2").rect().center();
+    drag(&mut h, from, to);
+    let form = &h.state().doc.current.draft.plan;
+    assert_eq!(form.layout.first().map(studio_core::Layout::count), Some(4));
+    h.get_by_label("Отменить").click();
+    h.run();
+    let form = &h.state().doc.current.draft.plan;
+    assert_eq!(form.layout.first().map(studio_core::Layout::count), Some(3));
     Ok(())
 }

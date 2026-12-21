@@ -163,3 +163,48 @@ fn choices_roundtrip() -> Result<(), rui_compiler::Diagnostic> {
     assert!(parse(&s.replace("Авто|Ручной", "Авто|")).is_err());
     Ok(())
 }
+
+#[test]
+fn grid_drop_lands_at_requested_row_major_position() -> Result<(), Box<dyn std::error::Error>> {
+    use rui_compiler::{Destination, parse, transfer};
+    use std::collections::BTreeSet;
+    let original = "Window Test {\n Column {\n  Grid columns=2 {\n   Label first \"A\" // preserve\n   Label second \"B\"\n   Label third \"C\"\n  }\n  Label outside \"D\"\n }\n}";
+    let target = |position| {
+        Some(Destination::GridCell {
+            container: 1,
+            position,
+        })
+    };
+    let (moved, selected) = transfer(original, &BTreeSet::from([0]), &[], target(1))?;
+    assert_eq!(selected, Some(1));
+    assert!(moved.contains("Label first \"A\" // preserve"));
+    let names = |s: &str| -> Result<Vec<Option<String>>, rui_compiler::Diagnostic> {
+        Ok(parse(s)?.children.into_iter().map(|n| n.name).collect())
+    };
+    assert_eq!(
+        names(&moved)?,
+        ["second", "first", "third", "outside"].map(|s| Some(s.into()))
+    );
+    let (appended, selected) = transfer(&moved, &BTreeSet::from([3]), &[], target(3))?;
+    assert_eq!(selected, Some(3));
+    assert_eq!(
+        parse(&appended)?
+            .layout
+            .first()
+            .map(rui_model::Layout::count),
+        Some(4)
+    );
+    assert!(
+        transfer(
+            original,
+            &BTreeSet::from([3]),
+            &[],
+            Some(Destination::GridCell {
+                container: 0,
+                position: 0
+            })
+        )
+        .is_err()
+    );
+    Ok(())
+}
