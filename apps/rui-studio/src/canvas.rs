@@ -77,10 +77,8 @@ impl Studio {
                                     if let Some(Drag::Palette(kind)) = self.drag
                                         && let Some(pos) = ui.input(|i| i.pointer.interact_pos())
                                         && r.contains(pos)
-                                        && let Some((id, rect)) = out
-                                            .canvases
-                                            .iter()
-                                            .find(|(_, rect)| rect.contains(pos))
+                                        && let Some((id, rect)) =
+                                            out.canvases.iter().find(|(_, rect)| rect.contains(pos))
                                     {
                                         ui.painter().circle_filled(pos, 4., BLUE);
                                         if ui.input(|i| i.pointer.primary_released()) {

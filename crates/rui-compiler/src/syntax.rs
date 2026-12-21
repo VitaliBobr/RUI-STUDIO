@@ -1064,6 +1064,44 @@ pub fn regroup(
                 .tag
                 .fail("G005", "Сначала перенесите свойства в заголовок контейнера"));
         }
+        if parent.tag.raw == "Canvas" {
+            let from = index.checked_sub(first).ok_or_else(ambiguous)?;
+            for (offset, item) in parent.children.iter().enumerate() {
+                let n = expected.get_mut(from + offset).ok_or_else(ambiguous)?;
+                if n.background.is_some() || n.color.is_some() || n.radius.is_some() {
+                    return Err(item.tag.fail("G005", "Сначала уберите оформление Canvas"));
+                }
+                n.canvas = false;
+                n.x = 0;
+                n.y = 0;
+                n.width = None;
+                n.height = None;
+                for (a, b, pair) in [("x", "y", "position"), ("width", "height", "size")] {
+                    if let Some(prop) = item.props.get(a)
+                        && source
+                            .get(prop.span.clone())
+                            .is_some_and(|s| s.starts_with(pair))
+                    {
+                        let end = item.props.get(b).ok_or_else(ambiguous)?.span.end;
+                        let value = if a == "width" && n.fill {
+                            if prop.value.line > item.tag.line {
+                                "width: fill"
+                            } else {
+                                "width=fill"
+                            }
+                        } else {
+                            ""
+                        };
+                        edits.0.push((prop.span.start..end, value.into()));
+                    } else {
+                        if a != "width" || !n.fill {
+                            edits.prop(item, a, None);
+                        }
+                        edits.prop(item, b, None);
+                    }
+                }
+            }
+        }
         edits.0.push((start..brace + 1, String::new()));
         edits.0.push((close..close + 1, String::new()));
     }

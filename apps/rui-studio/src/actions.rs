@@ -161,16 +161,21 @@ impl Tools {
         ui.label(text(kind.tag(), 16., BLUE));
         let mut dim = match kind {
             Container::Grid(n) => Some(u16::from(n)),
-            Container::ScrollArea(h) | Container::Canvas(_, h) => Some(h),
+            Container::ScrollArea(h) => Some(h),
+            Container::Canvas(_, h) if h > 0 => Some(h),
             _ => None,
         };
         let old = (gap, pad, dim);
-        ui.add(egui::Slider::new(&mut gap, 0..=96).text("Интервал"));
+        if !matches!(kind, Container::Canvas(..)) {
+            ui.add(egui::Slider::new(&mut gap, 0..=96).text("Интервал"));
+        }
         ui.add(egui::Slider::new(&mut pad, 0..=96).text("Отступ"));
         if let Some(v) = &mut dim {
             if matches!(kind, Container::Grid(_)) {
                 ui.add(egui::Slider::new(v, 1..=12).text("Столбцы"));
                 ui.label("Тяните элементы на пронумерованные ячейки. Grid заполняется слева направо, по строкам, без пустых мест.");
+            } else if matches!(kind, Container::Canvas(..)) {
+                ui.add(egui::Slider::new(v, 1..=8192).text("Высота"));
             } else {
                 ui.add(egui::Slider::new(v, 32..=2048).text("Высота"));
             }

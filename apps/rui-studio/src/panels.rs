@@ -332,8 +332,16 @@ pub(super) fn inspector(
                 let mut width = n.width.unwrap_or_default();
                 let mut height = n.height.unwrap_or_default();
                 ui.horizontal(|ui| {
-                    ui.add(egui::DragValue::new(&mut width).range(0..=8192).prefix("Ш "));
-                    ui.add(egui::DragValue::new(&mut height).range(0..=8192).prefix("В "));
+                    ui.add(
+                        egui::DragValue::new(&mut width)
+                            .range(0..=8192)
+                            .prefix("Ш "),
+                    );
+                    ui.add(
+                        egui::DragValue::new(&mut height)
+                            .range(0..=8192)
+                            .prefix("В "),
+                    );
                 });
                 n.width = (width > 0).then_some(width);
                 n.height = (height > 0).then_some(height);

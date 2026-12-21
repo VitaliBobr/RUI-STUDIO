@@ -211,24 +211,8 @@ fn grid_drop_lands_at_requested_row_major_position() -> Result<(), Box<dyn std::
 
 #[test]
 fn canvas_profile_and_lossless_geometry() -> Result<(), Box<dyn std::error::Error>> {
-    let source = r##"Window Tools "Инструменты" size=640,360 {
-    Canvas width=fill height=fill {
-        Button save "Сохранить" -> save_click {
-            position: 20, 20
-            size: 148, 44
-            background: #007ACC
-            color: #FFFFFF
-            radius: 6
-        }
-        CheckBox autosave "Автосохранение" {
-            x: 20
-            y: 80
-            checked: true
-            on_change: autosave_changed
-        }
-    }
-}
-"##;
+    let source = include_str!("../../../docs/tutorial/Tools.rui");
+    rui_compiler::check_methods(source, include_str!("../../../docs/tutorial/Tools.rs"))?;
     let mut plan = parse(source)?;
     assert_eq!(plan.size, Some((640, 360)));
     assert_eq!(parse(&format_plan(&plan))?, plan);
@@ -242,5 +226,19 @@ fn canvas_profile_and_lossless_geometry() -> Result<(), Box<dyn std::error::Erro
     let moved = source.replace("20, 20", "-12, 20");
     let expected = moved.replace("148, 44", "148, 50");
     assert_eq!(updated, expected);
+    Ok(())
+}
+
+#[test]
+fn canvas_grouping_preserves_handlers() -> Result<(), rui_compiler::Diagnostic> {
+    use rui_compiler::regroup;
+    use rui_model::Container;
+    let source = "Window Demo {\n Column {\n Button a -> act // keep\n Label b\n }\n}";
+    let grouped = regroup(source, 0, Some(Container::Canvas(0, 240)), 2)?;
+    assert!(grouped.contains("x=8 y=8 -> act // keep"));
+    assert!(grouped.contains("Label b x=8 y=52"));
+    let restored = regroup(&grouped, 1, None, 1)?;
+    assert_eq!(parse(&restored)?, parse(source)?);
+    assert!(restored.contains("// keep"));
     Ok(())
 }
