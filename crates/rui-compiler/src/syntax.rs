@@ -5,6 +5,8 @@ use rui_model::{Container, FormPlan, Kind, Layout, MAX_NODES, MAX_SOURCE, Node};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
+mod indent;
+pub use indent::convert;
 type Result<T> = std::result::Result<T, Diagnostic>;
 #[derive(Clone, Debug)]
 struct Token<'a> {
@@ -485,9 +487,10 @@ impl<'a> Parser<'a> {
         {
             let t = self.take()?;
             if !if e.tag.raw == "Window" {
-                t.raw.starts_with(|c: char| c.is_ascii_uppercase())
-                    && t.raw.bytes().all(|c| c.is_ascii_alphanumeric())
-                    && t.raw != "Self"
+                valid_name(t.raw)
+                    || t.raw.starts_with(|c: char| c.is_ascii_uppercase())
+                        && t.raw.bytes().all(|c| c.is_ascii_alphanumeric())
+                        && t.raw != "Self"
             } else {
                 valid_name(t.raw)
             } {
@@ -593,6 +596,9 @@ fn syntax(source: &str) -> Result<Element<'_>> {
 }
 
 pub fn parse(source: &str) -> Result<FormPlan> {
+    if let Some(v) = indent::lower(source)? {
+        return parse(&v.text).map_err(|d| v.diagnostic(d));
+    }
     let root = syntax(source)?;
     if root.tag.raw != "Window" {
         return Err(root.tag.fail("E011", "Ожидается Window"));
@@ -806,6 +812,13 @@ fn indentation(source: &str, i: usize) -> Option<&str> {
 }
 /// Apply one designer operation. Commit only when re-parsing gives the requested model.
 pub fn patch(source: &str, next: &FormPlan, selected: Option<usize>) -> Result<String> {
+    if let Some(v) = indent::lower(source)? {
+        let text = patch(&v.text, next, selected).map_err(|d| v.diagnostic(d))?;
+        if v.text == text {
+            return Ok(source.to_owned());
+        }
+        return v.restore(&text);
+    }
     let base = parse(source)?;
     if &base == next {
         return Ok(source.to_owned());
@@ -930,6 +943,9 @@ pub fn patch(source: &str, next: &FormPlan, selected: Option<usize>) -> Result<S
 }
 
 pub fn node_line(source: &str, index: usize) -> Option<usize> {
+    if let Some(v) = indent::lower(source).ok()? {
+        return node_line(&v.text, index).map(|n| v.original(n));
+    }
     let root = syntax(source).ok()?;
     let mut flat = vec![];
     leaves(root.children.first()?, &mut flat);
@@ -1035,6 +1051,13 @@ pub fn regroup(
     kind: Option<Container>,
     amount: usize,
 ) -> Result<String> {
+    if let Some(v) = indent::lower(source)? {
+        let text = regroup(&v.text, index, kind, amount).map_err(|d| v.diagnostic(d))?;
+        if v.text == text {
+            return Ok(source.to_owned());
+        }
+        return v.restore(&text);
+    }
     let root = syntax(source)?;
     let col = root.children.first().ok_or_else(ambiguous)?;
     let mut flat = vec![];
@@ -1175,6 +1198,14 @@ pub fn container_settings(
     padding: u8,
     dimension: Option<u16>,
 ) -> Result<String> {
+    if let Some(v) = indent::lower(source)? {
+        let text = container_settings(&v.text, index, gap, padding, dimension)
+            .map_err(|d| v.diagnostic(d))?;
+        if v.text == text {
+            return Ok(source.to_owned());
+        }
+        return v.restore(&text);
+    }
     let root = syntax(source)?;
     let mut all = vec![];
     groups(root.children.first().ok_or_else(ambiguous)?, &mut all);
@@ -1209,6 +1240,10 @@ pub fn transfer(
     copies: &[Node],
     dest: Option<Destination>,
 ) -> Result<(String, Option<usize>)> {
+    if let Some(v) = indent::lower(source)? {
+        let (s, i) = transfer(&v.text, remove, copies, dest).map_err(|d| v.diagnostic(d))?;
+        return Ok((v.restore(&s)?, i));
+    }
     let root = syntax(source)?;
     let col = root.children.first().ok_or_else(ambiguous)?;
     let mut flat = vec![];
@@ -1340,6 +1375,9 @@ pub fn transfer(
 }
 
 pub fn explicit_column(source: &str) -> bool {
+    if !matches!(indent::lower(source), Ok(None)) {
+        return false;
+    }
     syntax(source).is_ok_and(|root| {
         root.children
             .first()
@@ -1349,6 +1387,16 @@ pub fn explicit_column(source: &str) -> bool {
 
 /// Index zero denotes the root layout; synthetic roots have no removable span.
 pub fn edit_group(source: &str, index: usize, add: Option<Container>) -> Result<String> {
+    if let Some(v) = indent::lower(source)? {
+        if index == 0 && add.is_none() {
+            return Err(ambiguous());
+        }
+        let text = edit_group(&v.text, index, add).map_err(|d| v.diagnostic(d))?;
+        if v.text == text {
+            return Ok(source.to_owned());
+        }
+        return v.restore(&text);
+    }
     let root = syntax(source)?;
     let col = root.children.first().ok_or_else(ambiguous)?;
     let mut list = Vec::new();
@@ -1382,6 +1430,13 @@ pub fn edit_group(source: &str, index: usize, add: Option<Container>) -> Result<
 }
 
 pub fn move_group(source: &str, from: usize, into: usize) -> Result<String> {
+    if let Some(v) = indent::lower(source)? {
+        let text = move_group(&v.text, from, into).map_err(|d| v.diagnostic(d))?;
+        if v.text == text {
+            return Ok(source.to_owned());
+        }
+        return v.restore(&text);
+    }
     let root = syntax(source)?;
     let mut list = Vec::new();
     groups(root.children.first().ok_or_else(ambiguous)?, &mut list);

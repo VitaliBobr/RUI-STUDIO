@@ -8,6 +8,7 @@ const ROW: f32 = 21.;
 pub(in crate::editor) struct View {
     pub response: egui::Response,
     pub changed: bool,
+    #[cfg(feature = "legacy-ide")]
     pub hover: Option<usize>,
     pub cursor: Option<CCursor>,
     pub rect: Rect,
@@ -20,8 +21,9 @@ pub(crate) struct Cosmic {
 }
 pub(super) struct Marks<'a> {
     pub rust: bool,
+    #[cfg(feature = "legacy-ide")]
     pub inspect: bool,
-    pub diagnostics: &'a [analyzer::Diagnostic],
+    pub diagnostics: &'a [Mark],
     pub error: Option<usize>,
     pub active: Option<usize>,
 }
@@ -80,6 +82,7 @@ impl BufferState {
     fn offset(&self, c: Cursor) -> usize {
         self.start(c.line) + c.index
     }
+    #[cfg(feature = "legacy-ide")]
     pub(super) fn navigate(&mut self, caret: usize) {
         self.editor.set_selection(Selection::None);
         self.editor.set_cursor(self.at(byte(&self.source, caret)));
@@ -91,7 +94,13 @@ impl BufferState {
         self.editor.set_cursor(self.at(byte(s, caret)));
         self.follow = true;
     }
-    fn input(&mut self, ui: &Ui, ev: egui::Event, fonts: &mut Option<FontSystem>) -> bool {
+    fn input(
+        &mut self,
+        ui: &Ui,
+        ev: egui::Event,
+        fonts: &mut Option<FontSystem>,
+        rust: bool,
+    ) -> bool {
         use egui::Event;
         let e = &mut self.editor;
         let action = match ev {
@@ -151,6 +160,46 @@ impl BufferState {
                     }),
                     Key::Backspace => Action::Backspace,
                     Key::Delete => Action::Delete,
+                    Key::Tab | Key::Enter
+                        if !rust
+                            && !self.source.lines().map(str::trim).any(|s| s.ends_with('{')) =>
+                    {
+                        let unit = if self.source.lines().any(|s| s.starts_with('\t')) {
+                            "\t"
+                        } else {
+                            "    "
+                        };
+                        if key == Key::Tab {
+                            e.insert_string(unit, None);
+                        } else {
+                            let cursor = e.cursor();
+                            let newline = e.with_buffer(|b| {
+                                let before = b
+                                    .lines
+                                    .get(cursor.line)
+                                    .and_then(|l| l.text().get(..cursor.index))
+                                    .unwrap_or_default();
+                                let pad = before
+                                    .chars()
+                                    .take_while(|c| c.is_whitespace())
+                                    .collect::<String>();
+                                let child = matches!(
+                                    before.split_whitespace().next(),
+                                    Some(
+                                        "Window"
+                                            | "Row"
+                                            | "Column"
+                                            | "Canvas"
+                                            | "Grid"
+                                            | "ScrollArea"
+                                    )
+                                );
+                                format!("\n{pad}{}", if child { unit } else { "" })
+                            });
+                            e.insert_string(&newline, None);
+                        }
+                        return true;
+                    }
                     Key::Enter => Action::Enter,
                     Key::Tab => Action::Insert('\t'),
                     Key::Escape => Action::Escape,
@@ -216,7 +265,7 @@ impl BufferState {
         } else if ui.memory(|m| m.has_focus(id)) {
             for event in ui.input(|i| i.events.clone()) {
                 let prev = self.editor.cursor();
-                dirty |= self.input(ui, event, fonts);
+                dirty |= self.input(ui, event, fonts, marks.rust);
                 self.follow |= dirty || prev != self.editor.cursor();
             }
         }
@@ -338,6 +387,7 @@ impl BufferState {
         if response.has_focus() && (first..end).contains(&c.line) {
             painter.vline(caret.left(), caret.y_range(), Stroke::new(1.5, WHITE));
         }
+        #[cfg(feature = "legacy-ide")]
         let hover = if marks.inspect && !changed && !response.dragged() {
             response.hover_pos().and_then(|point| {
                 let p = point - pos;
@@ -382,6 +432,7 @@ impl BufferState {
             .is_none()
             .then(|| CCursor::new(code.get(..offset).unwrap_or_default().chars().count()));
         View {
+            #[cfg(feature = "legacy-ide")]
             hover,
             response,
             changed,

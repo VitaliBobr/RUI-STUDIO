@@ -1,0 +1,6 @@
+Window Greeting "Приветствие" padding=16 gap=8
+    Label "Как вас зовут?"
+    TextBox username "Имя" width=fill
+    Button greet "Поздороваться"
+        OnClick greet_click
+    Label result

@@ -90,86 +90,111 @@ pub(super) fn tree(
     d: &mut Draft,
     drag: &mut Option<Drag>,
     method: &mut Option<usize>,
+    event_method: &mut Option<(usize, EventKind)>,
     tools: &mut actions::Tools,
 ) {
     title(ui, "Структура");
-    if ui
-        .add(button(
-            &format!("Window   {}", d.plan.name),
-            INK,
-            CANVAS,
-            ui.available_width(),
-        ))
-        .clicked()
-    {
-        tools.clear();
-        d.selected = None;
-    }
-    if explicit {
-        tools.header(ui, &mut d.selected, drag, 0, "Column");
-    }
-    let mut headers = vec![];
-    let mut depths = vec![];
-    outline_rows(
-        &d.plan.layout,
-        usize::from(explicit),
-        &mut headers,
-        &mut depths,
-    );
+    use studio_core::{Object, ObjectTree};
     let mut bounds = vec![];
-    for (i, n) in d.plan.children.iter().enumerate() {
-        let label = n.name.as_deref().unwrap_or_else(|| n.kind.name());
-        for (idx, (_, depth, header)) in headers.iter().enumerate().filter(|(_, h)| h.0 == i) {
-            tools.header(
+    let mut remove = None;
+    ObjectTree::from_plan(&d.plan, explicit).visit(0, &mut |depth, object| {
+        let level = depth.saturating_sub(1);
+        let inset = level.min(7) as f32 * 10.;
+        match object {
+            Object::Window => {
+                if ui
+                    .add(button(
+                        &format!("Window   {}", d.plan.name),
+                        INK,
+                        CANVAS,
+                        ui.available_width(),
+                    ))
+                    .clicked()
+                {
+                    tools.clear();
+                    d.selected = None;
+                }
+            }
+            Object::Group(index, kind) => tools.header(
                 ui,
                 &mut d.selected,
                 drag,
-                idx + 1,
-                &format!("{}{}", "   ".repeat(*depth), header),
-            );
-        }
-        let inset = depths.get(i).copied().unwrap_or_default().min(6) as f32 * 10.;
-        let r = ui
-            .horizontal(|ui| {
-                if inset > 0. {
-                    ui.add_space(inset);
+                index,
+                &format!("{}{}", "   ".repeat(level), kind.header()),
+            ),
+            Object::Widget(i) => {
+                let Some(n) = d.plan.children.get(i) else {
+                    return;
+                };
+                let label = n.name.as_deref().unwrap_or_else(|| n.kind.name());
+                let r = ui
+                    .horizontal(|ui| {
+                        if inset > 0. {
+                            ui.add_space(inset);
+                        }
+                        row(
+                            ui,
+                            n.kind,
+                            label,
+                            d.selected == Some(i) || tools.selected.contains(&i),
+                            false,
+                        )
+                    })
+                    .inner;
+                bounds.push(r.rect);
+                if r.drag_started() {
+                    *drag = Some(Drag::Existing(i));
                 }
-                row(
-                    ui,
-                    n.kind,
-                    label,
-                    d.selected == Some(i) || tools.selected.contains(&i),
-                    false,
-                )
-            })
-            .inner;
-        bounds.push(r.rect);
-        if r.drag_started() {
-            *drag = Some(Drag::Existing(i));
+                if r.double_clicked() && n.kind == Kind::Button {
+                    *method = Some(i);
+                }
+                if r.clicked() {
+                    tools.select(i, &mut d.selected, ui.input(|s| s.modifiers));
+                }
+                if r.secondary_clicked() && !tools.selected.contains(&i) {
+                    tools.select(i, &mut d.selected, Default::default());
+                }
+                r.context_menu(|ui| tools.menu(ui));
+            }
+
+            Object::Event(i, kind) => {
+                let Some((name, _)) = d.plan.children.get(i).and_then(|n| n.event(kind)) else {
+                    return;
+                };
+                let event = match kind {
+                    EventKind::Click => "OnClick",
+                    EventKind::Change => "OnChange",
+                    EventKind::Submit => "OnSubmit",
+                };
+                ui.horizontal(|ui| {
+                    ui.add_space(inset);
+                    let response = ui
+                        .link(format!("{event}  {name}"))
+                        .on_hover_text("Открыть обработчик. Правая кнопка — снять привязку.");
+                    if response.clicked() {
+                        *event_method = Some((i, kind));
+                    }
+                    response.context_menu(|ui| {
+                        if ui.button("Снять привязку события").clicked() {
+                            remove = Some((i, kind));
+                            ui.close();
+                        }
+                    });
+                });
+            }
         }
-        if r.double_clicked() && n.kind == Kind::Button {
-            *method = Some(i);
-        }
-        if r.clicked() {
-            tools.select(i, &mut d.selected, ui.input(|s| s.modifiers));
-        }
-        if r.secondary_clicked() && !tools.selected.contains(&i) {
-            tools.select(i, &mut d.selected, Default::default());
-        }
-        r.context_menu(|ui| tools.menu(ui));
-    }
-    for (idx, (_, depth, header)) in headers
-        .iter()
-        .enumerate()
-        .filter(|(_, h)| h.0 == d.plan.children.len())
+    });
+    if let Some((i, kind)) = remove
+        && let Some(n) = d.plan.children.get_mut(i)
     {
-        tools.header(
-            ui,
-            &mut d.selected,
-            drag,
-            idx + 1,
-            &format!("{}{}", "   ".repeat(*depth), header),
-        );
+        match kind {
+            EventKind::Click => {
+                n.handler = None;
+                n.typed = false;
+            }
+            EventKind::Change => n.on_change = None,
+            EventKind::Submit => n.on_submit = None,
+        }
     }
     if let (Some(first), Some(last)) = (bounds.first(), bounds.last()) {
         canvas::drop_target(
@@ -447,7 +472,7 @@ pub(super) fn inspector(
     if d.selected.is_some() {
         return;
     }
-    eyebrow(ui, "ОКНО И КОЛОНКА");
+    eyebrow(ui, "ОКНО И РАСПОЛОЖЕНИЕ");
     ui.add_space(3.);
     input(ui, "Заголовок", &mut d.plan.title);
     number(ui, "Отступ внутри", &mut d.plan.padding);
@@ -542,23 +567,6 @@ pub(super) fn grouping(ui: &mut Ui, amount: &mut usize) -> Option<Option<studio_
         action = Some(None);
     }
     action
-}
-
-fn outline_rows(
-    items: &[studio_core::Layout],
-    depth: usize,
-    headers: &mut Vec<(usize, usize, String)>,
-    slots: &mut Vec<usize>,
-) {
-    for item in items {
-        match item {
-            studio_core::Layout::Slot => slots.push(depth),
-            studio_core::Layout::Group { kind, items, .. } => {
-                headers.push((slots.len(), depth, kind.header()));
-                outline_rows(items, depth + 1, headers, slots);
-            }
-        }
-    }
 }
 
 fn image_input(ui: &mut Ui, hex: &mut String) {

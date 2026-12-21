@@ -2,7 +2,7 @@
 pub mod completion;
 pub mod export;
 pub use rui_compiler::{
-    Destination, container_settings, edit_group, explicit_column, format_plan, move_group,
+    Destination, container_settings, convert, edit_group, explicit_column, format_plan, move_group,
     node_line, parse, regroup, transfer,
 };
 pub use rui_model::{Container, EventBinding, EventKind, FormPlan, Kind, Layout, MAX_NODES, Node};
@@ -11,7 +11,9 @@ mod files;
 mod metadata;
 pub use metadata::Widgets;
 mod methods;
+mod tree;
 use std::path::{Path, PathBuf};
+pub use tree::{Object, ObjectTree};
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct Draft {
@@ -299,6 +301,33 @@ impl Document {
     }
     pub fn rust_path(&self) -> &Path {
         &self.logic.path
+    }
+    /// Rebase design-only undo states onto the Rust version saved by an external IDE.
+    /// Never auto-merge two independent edits to the logic file.
+    pub fn refresh_logic(&mut self) -> io::Result<bool> {
+        let Some(old) = self.logic.original.as_ref() else {
+            return Ok(false);
+        };
+        let raw = files::read(&self.logic.path)?
+            .ok_or_else(|| io::Error::other("Файл Rust удалён во внешнем редакторе"))?;
+        if &raw == old {
+            return Ok(false);
+        }
+        if self.logic.baseline != self.current.rust {
+            return Err(io::Error::other(
+                "Файл Rust изменён и в Studio, и во внешней IDE. Сохранение отменено.",
+            ));
+        }
+        self.logic = Stored::from_source(self.logic.path.clone(), Some(raw), "");
+        for snap in self
+            .undo
+            .iter_mut()
+            .chain(&mut self.redo)
+            .chain(std::iter::once(&mut self.current))
+        {
+            snap.rust.clone_from(&self.logic.baseline);
+        }
+        Ok(true)
     }
     pub fn dirty(&self) -> bool {
         self.current.source != self.view.baseline

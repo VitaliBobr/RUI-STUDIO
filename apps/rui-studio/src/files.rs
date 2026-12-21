@@ -3,7 +3,7 @@ use std::io;
 use std::path::Path;
 const BASICS_VIEW: &str = include_str!("../templates/basics.rui");
 const BASICS_RUST: &str = include_str!("../templates/basics.rs");
-const EMPTY: &str = "Window Main \"Новое окно\" {\n    Column padding=16 gap=8 {\n    }\n}\n";
+const EMPTY: &str = "Window Main \"Новое окно\" padding=16 gap=8\n";
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Template {
@@ -85,7 +85,9 @@ impl Studio {
         };
         let epoch = self.editor_epoch.wrapping_add(1);
         let tutorial = std::mem::take(&mut self.tutorial);
+        let editor = std::mem::take(&mut self.external.program);
         *self = Studio::new(next);
+        self.external.program = editor;
         self.tutorial = tutorial;
         self.editor_epoch = epoch;
         Ok(())

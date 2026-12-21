@@ -35,8 +35,8 @@ pub fn valid_name(s: &str) -> bool {
 
 mod syntax;
 pub use syntax::{
-    Destination, container_settings, edit_group, explicit_column, move_group, node_line, parse,
-    patch, regroup, transfer,
+    Destination, container_settings, convert, edit_group, explicit_column, move_group, node_line,
+    parse, patch, regroup, transfer,
 };
 
 fn quote(s: &str) -> String {
@@ -284,11 +284,11 @@ pub fn check_version(dir: &std::path::Path) -> Result<(), Diagnostic> {
         if let Some((key, value)) = raw.split_once('=')
             && key.trim().trim_matches(['"', '\'']) == "language"
         {
-            if found || !matches!(value.trim(), "\"0.1\"" | "'0.1'") {
+            if found || !matches!(value.trim(), "\"0.1\"" | "'0.1'" | "\"2.0\"" | "'2.0'") {
                 return Err(error(
                     i + 1,
                     "E040",
-                    "rui.toml · поддерживается только language = \"0.1\"",
+                    "rui.toml · поддерживается language = \"0.1\" или \"2.0\"",
                 ));
             }
             found = true;

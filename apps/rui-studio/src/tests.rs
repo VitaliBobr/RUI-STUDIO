@@ -86,7 +86,11 @@ fn inspector_creates_submit_handler_without_changing_change_handler()
     let mut h = harness(doc);
     h.get_by_label("Создать Rust: on_submit").click();
     h.run();
-    assert!(h.state().tab == Tab::Rust);
+    assert!(if cfg!(feature = "legacy-ide") {
+        h.state().tab == Tab::Rust
+    } else {
+        h.state().external.open && h.state().tab == Tab::Design
+    });
     assert!(
         h.state()
             .doc
@@ -135,7 +139,11 @@ fn drag_button_from_palette_and_open_handler() -> Result<(), Box<dyn std::error:
     h.step();
     h.get_by_label("Кнопка").click();
     h.run();
-    assert!(h.state().tab == Tab::Rust);
+    assert!(if cfg!(feature = "legacy-ide") {
+        h.state().tab == Tab::Rust
+    } else {
+        h.state().external.open && h.state().tab == Tab::Design
+    });
     assert!(
         h.state()
             .doc
@@ -143,7 +151,13 @@ fn drag_button_from_palette_and_open_handler() -> Result<(), Box<dyn std::error:
             .rust
             .contains("fn button_1_click(&mut self)")
     );
-    assert!(h.state().doc.current.source.contains("-> button_1_click"));
+    assert!(
+        h.state()
+            .doc
+            .current
+            .source
+            .contains("OnClick button_1_click")
+    );
     h.get_by_label("Отменить").click();
     h.run();
     assert!(!h.state().doc.current.rust.contains("button_1_click"));

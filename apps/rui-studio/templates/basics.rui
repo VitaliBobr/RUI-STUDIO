@@ -1,26 +1,24 @@
 // Column располагает элементы вертикально, Row — горизонтально.
 // Имя после типа (например name) становится полем self.ui.name в Rust.
-Window Basics "Базовые примеры" {
-    Column padding=12 gap=8 {
-        Label "1. Введите имя и нажмите Enter"
-        TextBox name placeholder="Имя" width=fill on_change=name_changed(event) on_submit=name_submitted(event)
-        Label status "Здесь появится результат"
-
-        // Slider и ProgressBar: значения 0–100. Шкала только показывает значение.
-        Slider level "Уровень" value=25 on_change=level_changed(event)
-        ProgressBar progress value=25 width=fill
-
-        // Варианты разделяются |. Нумерация начинается с нуля.
-        Grid columns=2 gap=8 {
-            Checkbox details "Показать подробности"
-            ComboBox color "Синий|Зелёный"
-            RadioButton mode "Кратко|Полностью" value=1
-            Image badge "89504e470d0a1a0a0000000d494844520000000c0000000c0802000000d917cbb00000002e49444154789c63f0d83b19823462b64210a6080341154036034115204504552014e1771903411508870f53df0100a8adcac9968613d30000000049454e44ae426082"
-        }
-        // Image содержит миниатюру PNG в hex, а не путь к файлу.
-        Row gap=8 {
-            Button show "Показать" -> show_summary(event)
-            Button reset "Сбросить" -> reset
-        }
-    }
-}
+Window Basics "Базовые примеры" padding=12 gap=8
+    Label "1. Введите имя и нажмите Enter"
+    TextBox name "Имя" width=fill
+        OnChange name_changed(event)
+        OnSubmit name_submitted(event)
+    Label status "Здесь появится результат"
+    // Slider и ProgressBar: значения 0–100. Шкала только показывает значение.
+    Slider level "Уровень" value=25
+        OnChange level_changed(event)
+    ProgressBar progress value=25 width=fill
+    // Варианты разделяются |. Нумерация начинается с нуля.
+    Grid columns=2 gap=8
+        Checkbox details "Показать подробности"
+        ComboBox color "Синий|Зелёный"
+        RadioButton mode "Кратко|Полностью" value=1
+        Image badge "89504e470d0a1a0a0000000d494844520000000c0000000c0802000000d917cbb00000002e49444154789c63f0d83b19823462b64210a6080341154036034115204504552014e1771903411508870f53df0100a8adcac9968613d30000000049454e44ae426082"
+    // Image содержит миниатюру PNG в hex, а не путь к файлу.
+    Row gap=8
+        Button show "Показать"
+            OnClick show_summary(event)
+        Button reset "Сбросить"
+            OnClick reset

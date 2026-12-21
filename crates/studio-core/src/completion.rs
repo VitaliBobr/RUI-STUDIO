@@ -195,7 +195,7 @@ fn style(token: Token<'_>, rust: bool) -> Option<Highlight> {
         return Some(Type);
     }
     match word {
-        "on_click" | "on_change" | "on_submit" => Some(Event),
+        "on_click" | "on_change" | "on_submit" | "OnClick" | "OnChange" | "OnSubmit" => Some(Event),
         "auto" | "fill" => Some(Value),
         _ => listed(PROPERTIES).then_some(Property),
     }
@@ -738,9 +738,44 @@ fn rui_candidates(prefix: &[Token<'_>], source: &str, start: usize, rust: &str) 
             _ => {}
         }
     }
-    let canvas = stack.last() == Some(&"Canvas");
+    let indented = depth == 0
+        && prefix.first().is_some_and(|t| t.text == "Window")
+        && !prefix.iter().any(|t| t.text == "{");
+    let owner = if indented {
+        let pad = source
+            .get(line..start)
+            .unwrap_or_default()
+            .chars()
+            .take_while(|c| c.is_whitespace())
+            .count();
+        source
+            .get(..line)
+            .unwrap_or_default()
+            .lines()
+            .rev()
+            .find_map(|s| {
+                let content = s.trim_start();
+                (s.len() - content.len() < pad && !content.starts_with("//"))
+                    .then(|| content.split_whitespace().next())
+                    .flatten()
+            })
+    } else {
+        None
+    };
+    let canvas = stack.last() == Some(&"Canvas") || owner == Some("Canvas");
     let Some(tag) = segment.first().copied() else {
-        return if depth == 0 {
+        if let Some(tag) = owner {
+            match tag {
+                "Button" => return names(&["OnClick"]),
+                "TextBox" | "PasswordBox" => return names(&["OnChange", "OnSubmit"]),
+                "CheckBox" | "Checkbox" | "Slider" | "ComboBox" | "RadioButton" => {
+                    return names(&["OnChange"]);
+                }
+                "Window" | "Row" | "Column" | "ScrollArea" | "Grid" | "Canvas" => {}
+                _ => return Vec::new(),
+            }
+        }
+        return if depth == 0 && owner.is_none() {
             if prefix.is_empty() {
                 names(&["Window"])
             } else {
@@ -764,7 +799,13 @@ fn rui_candidates(prefix: &[Token<'_>], source: &str, start: usize, rust: &str) 
         tag,
         "TextBox" | "PasswordBox" | "Checkbox" | "CheckBox" | "Slider" | "ComboBox" | "RadioButton"
     );
-    let event = if segment.ends_with(&["->"]) || segment.ends_with(&["on_click", "="]) {
+    let event = if tag == "OnClick" {
+        Some(EventKind::Click)
+    } else if tag == "OnChange" {
+        Some(EventKind::Change)
+    } else if tag == "OnSubmit" {
+        Some(EventKind::Submit)
+    } else if segment.ends_with(&["->"]) || segment.ends_with(&["on_click", "="]) {
         if tag != "Button" {
             return Vec::new();
         }
@@ -827,6 +868,12 @@ fn rui_candidates(prefix: &[Token<'_>], source: &str, start: usize, rust: &str) 
         _ => &[],
     };
     let mut props = props.to_vec();
+    if indented {
+        props.retain(|p| !p.starts_with("on_"));
+        if tag == "Window" {
+            props.extend(["gap", "padding"]);
+        }
+    }
     let group = matches!(
         tag,
         "Column" | "Row" | "Grid" | "ScrollArea" | "Canvas" | "Window"
@@ -1014,6 +1061,24 @@ mod tests {
             .unwrap_or_default()
     }
 
+    #[test]
+    fn indent_events() {
+        assert_eq!(
+            hints("Window main\n    Button save\n        On¦", false, ""),
+            ["OnClick"]
+        );
+        assert_eq!(
+            hints(
+                "Window main\n    Button save\n        OnClick sa¦",
+                false,
+                "impl Form { fn save(&mut self){} }"
+            ),
+            ["save"]
+        );
+        assert!(
+            hints("Window main\n    Row\n        Bu¦", false, "").contains(&"Button".to_owned())
+        );
+    }
     #[test]
     fn completes_rust_keywords_and_incomplete_user_functions() {
         let code =
