@@ -9,12 +9,16 @@ permissions:
 jobs:
   mobile:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
       - run: node --test mobile/*.test.js
+      - name: Build CodeMirror editor
+        run: |
+          npm ci --prefix mobile/editor
+          npm run --prefix mobile/editor build
       - name: Test and build document core
         run: |
           cargo test --manifest-path mobile/wasm-core/Cargo.toml
@@ -32,3 +36,19 @@ jobs:
         run: |
           node mobile/export-check.js "$RUNNER_TEMP/rui-export"
           cargo check --manifest-path "$RUNNER_TEMP/rui-export/Cargo.toml"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - name: Build Android editor APK
+        run: |
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+          gradle -p mobile/android :app:assembleDebug :app:lintDebug
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: rui-mobile-android-debug
+          path: mobile/android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error

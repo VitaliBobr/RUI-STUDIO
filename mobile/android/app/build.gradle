@@ -1,0 +1,31 @@
+plugins {
+    id "com.android.application"
+}
+
+android {
+    namespace "org.ruistudio.mobile"
+    compileSdk 35
+    defaultConfig {
+        applicationId "org.ruistudio.mobile"
+        minSdk 26
+        targetSdk 34
+        versionCode 5
+        versionName "5.0.0-dev"
+    }
+    sourceSets.main.assets.srcDir(layout.buildDirectory.dir("generated/ruiAssets"))
+}
+
+// Build the editor and WASM before invoking Gradle.
+def syncRuiAssets = tasks.register("syncRuiAssets", Sync) {
+    from("../..") {
+        include "index.html", "app.js", "editor.bundle.js", "manifest.webmanifest"
+        include "icon.svg", "icon-192.png", "icon-512.png", "wasm/rui_mobile_core.js", "wasm/rui_mobile_core_bg.wasm"
+    }
+    into(layout.buildDirectory.dir("generated/ruiAssets"))
+    doFirst {
+        ["editor.bundle.js", "wasm/rui_mobile_core.js", "wasm/rui_mobile_core_bg.wasm"].each {
+            if (!file("../../" + it).exists()) throw new GradleException("Missing mobile asset: " + it)
+        }
+    }
+}
+tasks.named("preBuild").configure { dependsOn(syncRuiAssets) }

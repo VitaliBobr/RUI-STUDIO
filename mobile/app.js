@@ -162,6 +162,7 @@ function completions(value, cursor, language) {
   const identifiers=value.match(/\b[A-Za-z_][A-Za-z_0-9]*\b/g)||[];
   return [...new Set([...words[language],...identifiers])].filter(w=>w.startsWith(prefix)&&w!==prefix).slice(0,8);
 }
+if(typeof window!=="undefined")window.ruiCompletions=completions;
 if (typeof module !== "undefined") module.exports = {initial,edit,outline,addWidget,job,zipFiles,projectFiles,highlight,completions,treeNodes,insertWidget,removeWidget,moveWidget};
 if (typeof document !== "undefined") {
   const el = id => document.getElementById(id);
@@ -224,7 +225,13 @@ if (typeof document !== "undefined") {
   function diagnose() {
     el("diagnostic").textContent=core ? core.diagnostic() : "Проверка RUI доступна после сборки ядра WASM.";
   }
-  function render(){el("rui").value=doc.rui;el("rust").value=doc.rust;el("rui").paint();el("rust").paint();resetCore();diagnose();save();}
+  function render(){
+    el("rui").value=doc.rui;el("rust").value=doc.rust;
+    for(const field of ["rui","rust"]) {
+      el(field).paint();el(field).dispatchEvent(new Event("rui-buffer-reset"));
+    }
+    resetCore();diagnose();save();
+  }
   function change(field,value) {
     try {const next=edit(doc,field,value,doc.revision);if(next===doc)return;
       if(core && core.edit(field,value,doc.revision)!==next.revision)throw Error("Конфликт ревизий");
@@ -285,15 +292,24 @@ if (typeof document !== "undefined") {
       change("rui",moveWidget(doc.rui,selected,delta));selected=null;render();
     }catch(e){status(e.message);}};
   }
-  function download(name,data) {
-    const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:"application/json"}));
+  async function deliverBlob(name,blob) {
+    if(window.RuiAndroid) {
+      if(blob.size>9000000)throw Error("Файл слишком большой для сохранения через Android");
+      const data=await new Promise((resolve,reject)=>{
+        const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(",")[1]);
+        reader.onerror=reject;reader.readAsDataURL(blob);
+      });
+      window.RuiAndroid.saveFile(name,data,blob.type);return;
+    }
+    const url=URL.createObjectURL(blob);
     const a=document.createElement("a");a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
   }
-  el("export").onclick=()=>{
+  function download(name,data) {
+    deliverBlob(name,new Blob([JSON.stringify(data,null,2)],{type:"application/json"})).catch(e=>status(e.message));
+  }
+  el("export").onclick=async()=>{
     try {
-      const url=URL.createObjectURL(zipFiles(projectFiles(doc)));
-      const a=document.createElement("a");a.href=url;a.download="rui-project.zip";a.click();
-      setTimeout(()=>URL.revokeObjectURL(url),1000);
+      await deliverBlob("rui-project.zip",zipFiles(projectFiles(doc)));
     } catch(e){status(e.message);}
   };
   el("backup").onclick=()=>download("rui-draft.json",doc);
@@ -308,10 +324,18 @@ if (typeof document !== "undefined") {
   el("queue").onclick=()=>{doc={...doc,jobs:[...doc.jobs,job(doc,el("target").value,crypto.randomUUID())]};save();};
   el("jobs").onclick=()=>download("rui-build-queue.json",doc.jobs);
   const offsets=new Map(), logs=new Map();
+  if(window.RuiAndroid)el("serverAddressLabel").hidden=false;
   async function api(url, options={}) {
     const token=el("token").value;
     if(!token)throw Error("Введите токен сервера");
-    const response=await fetch(url,{...options,headers:{"Content-Type":"application/json","Authorization":"Bearer "+token}});
+    let base="";
+    if(window.RuiAndroid) {
+      const endpoint=new URL(el("serverAddress").value);
+      if(endpoint.protocol!=="https:"||endpoint.username||endpoint.password||endpoint.pathname!=="/"||endpoint.search||endpoint.hash)
+        throw Error("Укажите HTTPS-адрес сервера без пути");
+      base=endpoint.origin;
+    }
+    const response=await fetch(base+url,{...options,redirect:"error",headers:{"Content-Type":"application/json","Authorization":"Bearer "+token}});
     if(!response.ok)throw Error((await response.json()).error||"Ошибка сервера");
     return response;
   }
@@ -329,9 +353,7 @@ if (typeof document !== "undefined") {
         const b=document.createElement("button");b.textContent="Скачать "+j.target+" r"+j.revision;
         b.onclick=async()=>{try {
           const blob=await (await api("/api/jobs/"+j.id+"/artifact")).blob();
-          const url=URL.createObjectURL(blob),a=document.createElement("a");
-          a.href=url;a.download=j.target==="windows"?"rui-app.exe":"rui-app";a.click();
-          setTimeout(()=>URL.revokeObjectURL(url),1000);
+          await deliverBlob(j.target==="windows"?"rui-app.exe":"rui-app",blob);
         }catch(e){status(e.message);}};
         artifacts.append(b);
       }
@@ -374,6 +396,7 @@ if (typeof document !== "undefined") {
     status("Подсказок Rust: "+data.items.length);
   }catch(e){status(e.message);}};
   render();
+  if(!window.RuiAndroid && "serviceWorker" in navigator)navigator.serviceWorker.register("./sw.js").catch(()=>{});
   // The text editor remains usable before the optional WASM bundle is installed.
   import("./wasm/rui_mobile_core.js").then(async module=>{
     await module.default();wasm=module;resetCore();diagnose();

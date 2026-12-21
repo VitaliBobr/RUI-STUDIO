@@ -71,10 +71,19 @@ function json(res,code,data) {
 }
 const files={"/":"index.html","/index.html":"index.html","/app.js":"app.js","/sw.js":"sw.js","/manifest.webmanifest":"manifest.webmanifest","/icon.svg":"icon.svg","/wasm/rui_mobile_core.js":"wasm/rui_mobile_core.js","/wasm/rui_mobile_core_bg.wasm":"wasm/rui_mobile_core_bg.wasm"};
 files["/icon-192.png"]="icon-192.png";files["/icon-512.png"]="icon-512.png";
+files["/editor.bundle.js"]="editor.bundle.js";
 const mime={".html":"text/html; charset=utf-8",".js":"text/javascript; charset=utf-8",".webmanifest":"application/manifest+json",".wasm":"application/wasm",".svg":"image/svg+xml",".png":"image/png"};
 const server=http.createServer(async(req,res)=>{
   try {
     const url=new URL(req.url,"http://localhost");
+    const origin=req.headers.origin;
+    if(process.env.RUI_ANDROID_ACCESS==="1" && origin==="https://appassets.androidplatform.net") {
+      res.setHeader("Access-Control-Allow-Origin",origin);
+      res.setHeader("Vary","Origin");
+      res.setHeader("Access-Control-Allow-Methods","GET, POST, OPTIONS");
+      res.setHeader("Access-Control-Allow-Headers","Authorization, Content-Type");
+      if(req.method==="OPTIONS" && url.pathname.startsWith("/api/")) {res.writeHead(204);res.end();return;}
+    }
     if(req.method==="GET" && Object.hasOwn(files,url.pathname)) {
       const file=path.join(__dirname,files[url.pathname]);
       if(!fs.existsSync(file))return json(res,404,{error:"WASM bundle not installed"});

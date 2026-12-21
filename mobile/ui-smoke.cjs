@@ -22,6 +22,14 @@ async function main() {
     const errors=[];page.on("pageerror",e=>errors.push(e.message));
     await page.goto(url);
     await page.waitForFunction(()=>document.querySelector("#diagnostic").textContent==="");
+    const editors=page.locator(".cm-content");
+    assert.equal(await editors.count(),2);
+    await editors.nth(1).click();
+    await editors.nth(1).press("Control+End");
+    const oldRust=await page.locator("#rust").inputValue();
+    await page.keyboard.type("// smoke");
+    assert.notEqual(await page.locator("#rust").inputValue(),oldRust);
+    await page.locator("#undo").click();
     await page.locator("#nodes button").nth(1).click();
     await page.getByRole("button",{name:"+ Row",exact:true}).click();
     assert.match(await page.locator("#rui").inputValue(),/Row \{/);

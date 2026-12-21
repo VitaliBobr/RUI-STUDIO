@@ -19,6 +19,9 @@
 .preview-group{display:flex;gap:8px;min-width:0}.preview-group.column{flex-direction:column}.preview-group.row{flex-direction:row;flex-wrap:wrap}
 .preview-group input{font:inherit;padding:8px;border:1px solid #aebbd3;border-radius:6px;min-width:0}
 button[aria-pressed=true]{background:#dce7ff;border-color:#3055cf}
+.cm-host{background:white;border:1px solid #aebbd3;border-radius:8px;overflow:hidden}
+.cm-host .cm-editor{min-height:36vh;max-height:65vh;font:15px/1.5 monospace}
+.cm-host .cm-scroller{overflow:auto}
 </style>
 <h1>RUI Mobile</h1>
 <p id="status" role="status"></p>
@@ -34,6 +37,7 @@ button[aria-pressed=true]{background:#dce7ff;border-color:#3055cf}
 <section><h2>Предпросмотр</h2><div id="preview"></div></section>
 <section><h2>Очередь сборки</h2><select id="target" aria-label="Цель"><option>android</option><option>linux</option><option>windows</option></select> <button id="queue">Добавить ревизию</button> <button id="jobs">Экспорт очереди</button><pre id="list"></pre></section>
 <section><h2>Сборочный сервер</h2>
+<label id="serverAddressLabel" hidden>HTTPS-адрес сервера <input id="serverAddress" type="url" placeholder="https://build.example.org"></label>
 <label>Токен <input id="token" type="password" autocomplete="off"></label>
 <button id="send">Отправить очередь</button> <button id="refresh">Обновить статус</button>
 <button id="analyze">Подсказки rust-analyzer</button>
@@ -42,5 +46,5 @@ button[aria-pressed=true]{background:#dce7ff;border-color:#3055cf}
 <pre id="buildlog" aria-live="polite"></pre><nav id="artifacts"></nav>
 </section>
 <script src="app.js"></script>
-<script>if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js");</script>
+<script src="editor.bundle.js" defer></script>
 </html>
