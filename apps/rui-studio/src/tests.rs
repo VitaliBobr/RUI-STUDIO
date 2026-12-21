@@ -1015,40 +1015,19 @@ fn move_group_with_contents() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[test]
-#[ignore = "release benchmark, set RUI_BENCH_RENDER for rust-analyzer + GPU readback"]
+#[ignore = "release benchmark without renderer or language server"]
 fn editor_latency() -> Result<(), Box<dyn std::error::Error>> {
-    use std::time::{Duration, Instant};
-    let render = std::env::var_os("RUI_BENCH_RENDER").is_some();
-    let root = std::env::temp_dir().join(format!("rui-bench-{}", std::process::id()));
-    let src = root.join("src");
-    std::fs::create_dir_all(&src)?;
-    std::fs::write(
-        root.join("Cargo.toml"),
-        "[package]\nname=\"rui_bench\"\nversion=\"0.1.0\"\nedition=\"2024\"\n",
-    )?;
-    std::fs::write(src.join("main.rs"), "fn main() {}")?;
-    let mut h = harness(Document::open(src.join("main.rui"), TEMPLATE)?);
+    let path = std::env::temp_dir().join(format!("rui-bench-{}.rui", std::process::id()));
+    let mut h = harness(Document::open(path, TEMPLATE)?);
     h.state_mut().tab = Tab::Rust;
     h.run();
-    if render {
-        h.state_mut()
-            .doc
-            .edit_rust("fn main(){let broken = ;}".into());
-        h.run();
-        h.get_by_label("Включить анализ Cargo").click();
-        let until = Instant::now() + Duration::from_secs(30);
-        while h
-            .query_all_by_label_contains("Rust · строка 1")
-            .next()
-            .is_none()
-        {
-            if Instant::now() > until {
-                return Err("no live diagnostic".into());
-            }
-            h.step();
-            std::thread::sleep(Duration::from_millis(50));
-        }
-    }
+    measure_editor(&mut h, false)
+}
+pub(super) fn measure_editor(
+    h: &mut Harness<'_, Studio>,
+    render: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use std::time::Instant;
     for lines in [1000, 8000] {
         for cosmic in [false, true] {
             if h.state().cosmic.is_some() != cosmic {
@@ -1056,7 +1035,7 @@ fn editor_latency() -> Result<(), Box<dyn std::error::Error>> {
                 h.run();
             }
             let source = format!(
-                "fn main() {{\n{}// input",
+                "fn main() {{\n{}}} // input",
                 "    let _v = 42;\n".repeat(lines - 2)
             );
             h.state_mut().doc.edit_rust(source.clone());
@@ -1095,7 +1074,5 @@ fn editor_latency() -> Result<(), Box<dyn std::error::Error>> {
             );
         }
     }
-    drop(h);
-    let _ = std::fs::remove_dir_all(root);
     Ok(())
 }

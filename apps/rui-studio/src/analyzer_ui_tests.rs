@@ -85,6 +85,9 @@ fn real_server_completes_and_reports_diagnostics_in_editor()
             std::thread::sleep(Duration::from_millis(40));
         }
         h.run();
+        if std::env::var_os("RUI_BENCH_RENDER").is_some() {
+            crate::tests::measure_editor(&mut h, true)?;
+        }
         h.get_by_label("Отключить").click();
         h.run();
         assert!(h.state().analyzer.is_none());
