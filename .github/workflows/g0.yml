@@ -19,11 +19,7 @@ jobs:
         with:
           persist-credentials: false
       - run: sh ci/check.sh
-      - name: Exercise rust-analyzer through Studio controls
-        run: |
-          rustup component add rust-analyzer rust-src
-          cargo test --release --locked -p rui-studio --features legacy-ide analyzer_ui_tests:: -- --ignored --nocapture
-      - name: Render Studio and template screenshots
+      - name: Render designer and exercise legacy rust-analyzer controls
         env:
           MESA_SHADER_CACHE_DISABLE: "true"
         run: |
@@ -35,6 +31,7 @@ jobs:
           export RUI_VISUAL_OUTPUT="$RUNNER_TEMP/rui-visual"
           mkdir -m 700 -p "$XDG_RUNTIME_DIR"
           cargo test --release --locked -p rui-studio tests::completion_screenshots -- --ignored --exact
+          rustup component add rust-analyzer rust-src
           RUI_BENCH_RENDER=1 cargo test --release --locked -p rui-studio --features legacy-ide analyzer_ui_tests::real_server_completes_and_reports_diagnostics_in_editor -- --ignored --exact --nocapture
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

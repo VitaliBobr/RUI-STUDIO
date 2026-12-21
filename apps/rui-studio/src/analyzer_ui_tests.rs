@@ -56,9 +56,13 @@ fn real_server_completes_and_reports_diagnostics_in_editor()
                 break;
             }
             if Instant::now() >= until {
-                return Err(io::Error::other("no analyzer completion in editor").into());
+                let status = h.state().analyzer.as_ref().map(|server| server.badge());
+                return Err(io::Error::other(format!(
+                    "no analyzer completion in editor: {status:?}"
+                ))
+                .into());
             }
-            if last_trigger.is_none_or(|t: Instant| t.elapsed() >= Duration::from_secs(1)) {
+            if last_trigger.is_none_or(|t: Instant| t.elapsed() >= Duration::from_secs(3)) {
                 h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::Space);
                 last_trigger = Some(Instant::now());
             }
