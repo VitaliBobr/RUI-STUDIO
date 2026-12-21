@@ -35,6 +35,7 @@ pub struct GridCell {
 }
 
 struct LayoutState {
+    canvas_height: f32,
     next_container: usize,
     design: bool,
     grid_cells: Vec<GridCell>,
@@ -56,6 +57,7 @@ pub fn column(
 ) -> Painted {
     let mut result = Painted::default();
     let mut layout_state = LayoutState {
+        canvas_height: plan.size.map_or(260., |(_, h)| f32::from(h)),
         next_container: 1,
         design: matches!(mode, Mode::Design(_)),
         grid_cells: vec![],
@@ -74,7 +76,23 @@ pub fn column(
             let Some(n) = plan.children.get(index) else {
                 return;
             };
+            let mut child;
+            let ui = if n.canvas {
+                let area = ui.max_rect();
+                let offset = vec2(f32::from(n.x), f32::from(n.y));
+                let free = (area.size() - offset).max(vec2(1., 1.));
+                let width = n.width.map_or(free.x, f32::from);
+                let height = n.height.map_or(free.y, f32::from);
+                let rect = Rect::from_min_size(area.min + offset, vec2(width, height));
+                child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+                child.set_clip_rect(rect.intersect(ui.clip_rect()));
+                &mut child
+            } else {
+                ui
+            };
             let full = ui.available_width().max(1.);
+            let fill = n.fill || n.width.is_some();
+            let height = |default| n.height.map_or(default, f32::from);
             let Some(key) = plan.key(index) else {
                 return;
             };
@@ -86,7 +104,7 @@ pub fn column(
                 .unwrap_or(&n.text);
             let response = ui
                 .push_id(&key, |ui| match n.kind {
-                    Kind::Image => picture(ui, current, full, n.fill),
+                    Kind::Image => picture(ui, current, full, fill),
                     Kind::ComboBox | Kind::RadioButton => {
                         let mut v = n
                             .name
@@ -107,7 +125,7 @@ pub fn column(
                         let label = current.split('|').nth(usize::from(old)).unwrap_or_default();
                         let r = if n.kind == Kind::ComboBox {
                             egui::ComboBox::from_id_salt("choice")
-                                .width(if n.fill { full } else { full.min(172.) })
+                                .width(if fill { full } else { full.min(172.) })
                                 .selected_text(label)
                                 .show_ui(ui, options)
                                 .response
@@ -130,15 +148,15 @@ pub fn column(
                         let r = if n.kind == Kind::Checkbox {
                             let mut checked = v != 0;
                             let w = egui::Checkbox::new(&mut checked, current);
-                            let resp = if n.fill {
-                                ui.add_sized([full, 32.], w)
+                            let resp = if fill {
+                                ui.add_sized([full, height(32.)], w)
                             } else {
                                 ui.add(w)
                             };
                             v = u8::from(checked);
                             resp
                         } else if n.kind == Kind::Slider {
-                            ui.spacing_mut().slider_width = if n.fill {
+                            ui.spacing_mut().slider_width = if fill {
                                 (full - 140.).max(40.)
                             } else {
                                 full.min(150.)
@@ -154,8 +172,8 @@ pub fn column(
                             )
                         } else {
                             let bar = egui::ProgressBar::new(f32::from(v) / 100.)
-                                .desired_width(if n.fill { full } else { full.min(190.) })
-                                .desired_height(22.);
+                                .desired_width(if fill { full } else { full.min(190.) })
+                                .desired_height(height(22.));
                             ui.add(if current.is_empty() {
                                 bar.show_percentage()
                             } else {
@@ -168,22 +186,23 @@ pub fn column(
                         r
                     }
                     Kind::Label => {
-                        let label =
-                            egui::Label::new(RichText::new(current).size(16.).color(INK)).wrap();
-                        if n.fill {
-                            ui.add_sized([full, 22.], label)
+                        let color = n.color.map_or(INK, rgb);
+                        let text = RichText::new(current).size(16.).color(color);
+                        let label = egui::Label::new(text).wrap();
+                        if fill {
+                            ui.add_sized([full, height(22.)], label)
                         } else {
                             ui.add(label)
                         }
                     }
                     Kind::Button => {
-                        let btn = egui::Button::new(
-                            RichText::new(current).size(15.).color(Color32::WHITE),
-                        )
-                        .fill(BLUE)
-                        .stroke(Stroke::NONE)
-                        .corner_radius(6)
-                        .min_size(vec2(if n.fill { full } else { 0. }, 36.));
+                        let color = n.color.map_or(Color32::WHITE, rgb);
+                        let text = RichText::new(current).size(15.).color(color);
+                        let btn = egui::Button::new(text)
+                            .fill(n.background.map_or(BLUE, rgb))
+                            .stroke(Stroke::NONE)
+                            .corner_radius(n.radius.unwrap_or(6))
+                            .min_size(vec2(if fill { full } else { 0. }, height(36.)));
                         ui.spacing_mut().button_padding = vec2(16., 6.);
                         let r = ui.add(btn);
                         let r = if current.trim().is_empty() {
@@ -261,7 +280,7 @@ pub fn column(
                     }
                     Kind::TextBox => {
                         let mut text = current.to_owned();
-                        let w = if n.fill { full } else { full.min(190.) };
+                        let w = if fill { full } else { full.min(190.) };
                         let edit_id = ui.make_persistent_id("text_box");
                         let submit = mode == Mode::Live && n.on_submit.is_some()
                             && ui.memory(|m| m.has_focus(edit_id))
@@ -291,7 +310,15 @@ pub fn column(
                     }
                 })
                 .inner;
-            let rect = response.rect;
+            let mut rect = response.rect;
+            if n.canvas {
+                if n.width.is_some() || n.fill {
+                    rect.set_width(full);
+                }
+                if let Some(h) = n.height {
+                    rect.set_height(f32::from(h));
+                }
+            }
             result.bounds.push((key.clone(), rect));
             if let Mode::Design(selected) = mode {
                 let mut hit_rect = rect;
@@ -336,6 +363,11 @@ pub fn column(
     result
 }
 
+fn rgb(value: u32) -> Color32 {
+    let [_, r, g, b] = value.to_be_bytes();
+    Color32::from_rgb(r, g, b)
+}
+
 fn layout(ui: &mut Ui, items: &[Layout], state: &mut LayoutState, leaf: &mut dyn FnMut(&mut Ui)) {
     for (idx, item) in items.iter().enumerate() {
         let Layout::Group {
@@ -355,6 +387,32 @@ fn layout(ui: &mut Ui, items: &[Layout], state: &mut LayoutState, leaf: &mut dyn
             egui::Frame::new().inner_margin(margin).show(ui, |ui| {
                 ui.spacing_mut().item_spacing = vec2(f32::from(*gap), f32::from(*gap));
                 match kind {
+                    Container::Canvas(w, h) => {
+                        let width = if *w == 0 {
+                            ui.available_width()
+                        } else {
+                            f32::from(*w)
+                        };
+                        let height = if *h == 0 {
+                            state.canvas_height
+                        } else {
+                            f32::from(*h)
+                        };
+                        let (_, rect) = ui.allocate_space(vec2(width.max(1.), height));
+                        if state.design {
+                            ui.painter().rect_stroke(
+                                rect,
+                                0,
+                                Stroke::new(1., BORDER),
+                                StrokeKind::Inside,
+                            );
+                        }
+                        let mut surface = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+                        surface.set_clip_rect(rect.intersect(ui.clip_rect()));
+                        for _ in items {
+                            leaf(&mut surface);
+                        }
+                    }
                     Container::Column => layout(ui, items, state, leaf),
                     Container::ScrollArea(height) => {
                         egui::ScrollArea::vertical()

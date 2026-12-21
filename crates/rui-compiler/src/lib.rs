@@ -48,8 +48,12 @@ fn quote(s: &str) -> String {
 }
 
 pub fn format_plan(plan: &FormPlan) -> String {
+    let size = plan
+        .size
+        .map(|(w, h)| format!(" size={w},{h}"))
+        .unwrap_or_default();
     let mut s = format!(
-        "Window {} {} {{\n    Column padding={} gap={} {{\n",
+        "Window {} {}{size} {{\n    Column padding={} gap={} {{\n",
         plan.name,
         quote(&plan.title),
         plan.padding,
@@ -109,6 +113,24 @@ pub fn format_plan(plan: &FormPlan) -> String {
                 Kind::Slider | Kind::ProgressBar | Kind::ComboBox | Kind::RadioButton
             ) {
                 s.push_str(&format!(" value={}", node.value));
+            }
+            if node.canvas {
+                s.push_str(&format!(" position={},{}", node.x, node.y));
+                if let Some(w) = node.width {
+                    s.push_str(&format!(" width={w}"));
+                }
+                if let Some(h) = node.height {
+                    s.push_str(&format!(" height={h}"));
+                }
+                if let Some(rgb) = node.color {
+                    s.push_str(&format!(" color=#{rgb:06X}"));
+                }
+                if let Some(rgb) = node.background {
+                    s.push_str(&format!(" background=#{rgb:06X}"));
+                }
+                if let Some(radius) = node.radius {
+                    s.push_str(&format!(" radius={radius}"));
+                }
             }
             if node.fill {
                 s.push_str(" width=fill");

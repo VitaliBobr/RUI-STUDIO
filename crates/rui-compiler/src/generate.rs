@@ -43,10 +43,14 @@ pub fn generate(source: &str) -> Result<String, Diagnostic> {
         let typed = n.typed;
         let on_change = binding(n.on_change.as_ref());
         let on_submit = binding(n.on_submit.as_ref());
+        let geometry = format!(
+            "canvas:{},x:{},y:{},width:{:?},height:{:?},color:{:?},background:{:?},radius:{:?}",
+            n.canvas, n.x, n.y, n.width, n.height, n.color, n.background, n.radius
+        );
         let fill = n.fill;
         let value = n.value;
         nodes += &format!(
-            "rui_model::Node {{kind:rui_model::Kind::{kind},name:{name},text:{text},placeholder:{hint},value:{value},fill:{fill},typed:{typed},handler:{handler},on_change:{on_change},on_submit:{on_submit}}},\n"
+            "rui_model::Node {{kind:rui_model::Kind::{kind},name:{name},text:{text},placeholder:{hint},value:{value},fill:{fill},{geometry},typed:{typed},handler:{handler},on_change:{on_change},on_submit:{on_submit}}},\n"
         );
         if let Some(id) = &n.name {
             fields += &format!("pub {id}:rui_runtime::{kind},\n");
@@ -128,6 +132,7 @@ fn set_value(&mut self,name:&str,value:u8){{{write}}}
     let layout = layout_code(&plan.layout);
     let name = literal(&plan.name);
     let title = literal(&plan.title);
+    let size = format!("{:?}", plan.size);
     let gap = plan.gap;
     let padding = plan.padding;
     Ok(format!(
@@ -147,7 +152,7 @@ pub struct Form {{ pub ui:Ui, pub state:State, pub plan:rui_model::FormPlan, pub
 impl Form {{
     pub fn __rui_new(state:State)->Self {{
         Self {{ ui:Ui{{ {init} }},state,anonymous:Default::default(),
-            plan:rui_model::FormPlan{{instance:Default::default(),name:{name},title:{title},gap:{gap},padding:{padding},layout:vec![{layout}],children:vec![{nodes}]}} }}
+            plan:rui_model::FormPlan{{instance:Default::default(),name:{name},title:{title},size:{size},gap:{gap},padding:{padding},layout:vec![{layout}],children:vec![{nodes}]}} }}
     }}
     pub fn __rui_commit(&mut self,events:rui_runtime::Pending) {{
         for (method,event) in events.dispatch_events(&self.plan,&mut self.ui,&mut self.anonymous) {{

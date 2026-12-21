@@ -208,3 +208,39 @@ fn grid_drop_lands_at_requested_row_major_position() -> Result<(), Box<dyn std::
     );
     Ok(())
 }
+
+#[test]
+fn canvas_profile_and_lossless_geometry() -> Result<(), Box<dyn std::error::Error>> {
+    let source = r##"Window Tools "Инструменты" size=640,360 {
+    Canvas width=fill height=fill {
+        Button save "Сохранить" -> save_click {
+            position: 20, 20
+            size: 148, 44
+            background: #007ACC
+            color: #FFFFFF
+            radius: 6
+        }
+        CheckBox autosave "Автосохранение" {
+            x: 20
+            y: 80
+            checked: true
+            on_change: autosave_changed
+        }
+    }
+}
+"##;
+    let mut plan = parse(source)?;
+    assert_eq!(plan.size, Some((640, 360)));
+    assert_eq!(parse(&format_plan(&plan))?, plan);
+    assert!(generate(source)?.contains("Container::Canvas"));
+    let button = plan.children.first_mut().ok_or("missing button")?;
+    assert_eq!((button.x, button.y), (20, 20));
+    assert_eq!(button.background, Some(0x007ACC));
+    button.x = -12;
+    button.height = Some(50);
+    let updated = rui_compiler::patch(source, &plan, Some(0))?;
+    let moved = source.replace("20, 20", "-12, 20");
+    let expected = moved.replace("148, 44", "148, 50");
+    assert_eq!(updated, expected);
+    Ok(())
+}

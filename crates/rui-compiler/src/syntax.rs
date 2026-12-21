@@ -100,6 +100,13 @@ fn tokens(source: &str) -> Result<Vec<Token<'_>>> {
                 1
             }
             '-' if tail.starts_with("->") => 2,
+            '-' | '#' => {
+                1 + tail
+                    .bytes()
+                    .skip(1)
+                    .take_while(|b| b.is_ascii_hexdigit())
+                    .count()
+            }
             c if c.is_ascii_alphanumeric() || c == '_' => tail
                 .bytes()
                 .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_')
@@ -179,7 +186,42 @@ impl<'a> Element<'a> {
             .filter(|n| *n <= 96)
             .ok_or_else(|| v.fail("E022", "Ожидается целое число 0…96"))
     }
-    fn node(&self) -> Result<Node> {
+    fn extent(&self, key: &str) -> Result<Option<u16>> {
+        self.value(key)
+            .map(|t| {
+                t.raw
+                    .parse::<u16>()
+                    .ok()
+                    .filter(|v| (1..=8192).contains(v))
+                    .ok_or_else(|| t.fail("E022", "Размер должен быть от 1 до 8192"))
+            })
+            .transpose()
+    }
+    fn rgb(&self, key: &str) -> Result<Option<u32>> {
+        self.value(key)
+            .map(|t| {
+                t.raw
+                    .strip_prefix('#')
+                    .filter(|hex| hex.len() == 6)
+                    .and_then(|hex| u32::from_str_radix(hex, 16).ok())
+                    .ok_or_else(|| t.fail("E022", "Ожидается цвет #RRGGBB"))
+            })
+            .transpose()
+    }
+    fn node(&self, canvas: bool) -> Result<Node> {
+        let check = |keys: &[&str]| {
+            if !canvas {
+                return self.check(keys);
+            }
+            let mut allowed = keys.to_vec();
+            allowed.extend(["x", "y", "height"]);
+            match self.tag.raw {
+                "Button" => allowed.extend(["background", "color", "radius"]),
+                "Label" => allowed.push("color"),
+                _ => {}
+            }
+            self.check(&allowed)
+        };
         if !self.children.is_empty() {
             return Err(self
                 .tag
@@ -187,11 +229,11 @@ impl<'a> Element<'a> {
         }
         let kind = match self.tag.raw {
             "Image" => {
-                self.check(&["text", "width"])?;
+                check(&["text", "width"])?;
                 Kind::Image
             }
             "ComboBox" | "RadioButton" => {
-                self.check(&["text", "value", "width", "on_change"])?;
+                check(&["text", "value", "width", "on_change"])?;
                 if self.tag.raw == "ComboBox" {
                     Kind::ComboBox
                 } else {
@@ -199,28 +241,28 @@ impl<'a> Element<'a> {
                 }
             }
             "Label" => {
-                self.check(&["text", "width"])?;
+                check(&["text", "width"])?;
                 Kind::Label
             }
             "TextBox" => {
-                self.check(&["text", "placeholder", "width", "on_change", "on_submit"])?;
+                check(&["text", "placeholder", "width", "on_change", "on_submit"])?;
                 Kind::TextBox
             }
             "Checkbox" | "CheckBox" => {
-                self.check(&["text", "checked", "width", "on_change"])?;
+                check(&["text", "checked", "width", "on_change"])?;
                 Kind::Checkbox
             }
             "Slider" | "ProgressBar" => {
                 if self.tag.raw == "Slider" {
-                    self.check(&["text", "value", "width", "on_change"])?;
+                    check(&["text", "value", "width", "on_change"])?;
                     Kind::Slider
                 } else {
-                    self.check(&["text", "value", "width"])?;
+                    check(&["text", "value", "width"])?;
                     Kind::ProgressBar
                 }
             }
             "Button" => {
-                self.check(&["text", "width", "on_click"])?;
+                check(&["text", "width", "on_click"])?;
                 Kind::Button
             }
             _ => {
@@ -286,10 +328,32 @@ impl<'a> Element<'a> {
         }
         node.on_change = event("on_change");
         node.on_submit = event("on_submit");
+        if canvas {
+            let coordinate = |key| {
+                self.value(key).map_or(Ok(0), |t| {
+                    t.raw
+                        .parse::<i16>()
+                        .map_err(|_| t.fail("E022", "Ожидается целая координата i16"))
+                })
+            };
+            node.canvas = true;
+            node.x = coordinate("x")?;
+            node.y = coordinate("y")?;
+            node.color = self.rgb("color")?;
+            node.background = self.rgb("background")?;
+            node.radius = self.value("radius").map(|_| self.number("radius")).transpose()?;
+            if !self.value("height").is_some_and(|t| t.raw == "auto") {
+                node.height = self.extent("height")?;
+            }
+        }
         if let Some(t) = self.value("width") {
             node.fill = match t.raw {
                 "fill" => true,
                 "auto" => false,
+                _ if canvas => {
+                    node.width = self.extent("width")?;
+                    false
+                }
                 _ => return Err(t.fail("E022", "Поддержаны width=fill и width=auto")),
             };
         }
@@ -333,20 +397,22 @@ impl<'a> Parser<'a> {
         if value.line != key.line || value.raw == "}" {
             return Err(key.fail("E002", "Требуется значение свойства"));
         }
-        if value.raw == "-" {
+        if value.raw.starts_with('-') && !matches!(key.raw, "x" | "y" | "position") {
             return Err(value.fail("E022", "Отрицательный размер недопустим"));
         }
-        if key.raw == "size" && self.is(",") {
-            self.take()?;
-            let _ = self.take()?;
-        }
-        if (key.raw == "size" && (e.props.contains_key("width") || e.props.contains_key("height")))
-            || (matches!(key.raw, "width" | "height") && e.props.contains_key("size"))
-        {
-            return Err(key.fail("E021", "Размер указан дважды"));
-        }
-        if matches!(key.raw, "x" | "y" | "position") {
-            return Err(key.fail("E023", "Координаты допустимы только внутри Canvas"));
+        if matches!(key.raw, "size" | "position") {
+            let (a, b) = if key.raw == "size" {
+                ("width", "height")
+            } else {
+                ("x", "y")
+            };
+            self.need(",", key.line)?;
+            let second = self.take()?;
+            if second.line != key.line {
+                return Err(second.fail("E002", "Требуются два значения в одной строке"));
+            }
+            e.put(a, key.span.start, value)?;
+            return e.put(b, second.span.start, second);
         }
         let value = if matches!(key.raw, "on_click" | "on_change" | "on_submit") {
             self.event(value)?
@@ -379,9 +445,6 @@ impl<'a> Parser<'a> {
     }
     fn element(&mut self) -> Result<Element<'a>> {
         let tag = self.take()?;
-        if tag.raw == "Canvas" {
-            return Err(tag.fail("E011", "Canvas пока не поддерживается в Dev4a"));
-        }
         let line = tag.line;
         let mut e = Element {
             end: tag.span.end,
@@ -510,7 +573,12 @@ pub fn parse(source: &str) -> Result<FormPlan> {
     if root.tag.raw != "Window" {
         return Err(root.tag.fail("E011", "Ожидается Window"));
     }
-    root.check(&["title"])?;
+    root.check(&["title", "width", "height"])?;
+    let size = match (root.extent("width")?, root.extent("height")?) {
+        (Some(w), Some(h)) => Some((w, h)),
+        (None, None) => None,
+        _ => return Err(root.tag.fail("E022", "Укажите оба размера окна")),
+    };
     if root.children.len() != 1 {
         return Err(root.tag.fail("E010", "Окно должно содержать одну колонку"));
     }
@@ -552,6 +620,7 @@ pub fn parse(source: &str) -> Result<FormPlan> {
     }
     Ok(FormPlan {
         instance: Default::default(),
+        size,
         layout,
         name,
         title,
@@ -604,12 +673,20 @@ impl Edits {
                 self.prop(e, "value", Some(new.value.to_string()));
             }
         }
-        if old.fill != new.fill {
-            self.prop(
-                e,
-                "width",
-                Some(if new.fill { "fill" } else { "auto" }.into()),
-            );
+        if old.x != new.x {
+            self.prop(e, "x", Some(new.x.to_string()));
+        }
+        if old.y != new.y {
+            self.prop(e, "y", Some(new.y.to_string()));
+        }
+        if old.fill != new.fill || old.width != new.width {
+            let default = if new.fill { "fill" } else { "auto" };
+            let width = new.width.map_or_else(|| default.into(), |v| v.to_string());
+            self.prop(e, "width", Some(width));
+        }
+        if old.height != new.height {
+            let height = new.height.map_or_else(|| "auto".into(), |v| v.to_string());
+            self.prop(e, "height", Some(height));
         }
         for (key, before, after) in [
             ("on_change", &old.on_change, &new.on_change),
@@ -817,7 +894,7 @@ pub fn node_line(source: &str, index: usize) -> Option<usize> {
 }
 
 fn group(e: &Element<'_>) -> bool {
-    matches!(e.tag.raw, "Column" | "Row" | "Grid" | "ScrollArea")
+    matches!(e.tag.raw, "Column" | "Row" | "Grid" | "ScrollArea" | "Canvas")
 }
 fn collect(
     parent: &Element<'_>,
@@ -831,6 +908,9 @@ fn collect(
             .checked_sub(1)
             .ok_or_else(|| e.tag.fail("G002", "Не более 256 элементов и контейнеров"))?;
         if group(e) {
+            if parent.tag.raw == "Canvas" {
+                return Err(e.tag.fail("E011", "В Canvas пока доступны только виджеты"));
+            }
             if e.name.is_some() || e.close.is_none() {
                 return Err(e.tag.fail("E011", "Нужен блок контейнера без имени"));
             }
@@ -845,6 +925,17 @@ fn collect(
                     .ok_or_else(|| t.fail("E022", &format!("Допустимо {min}…{max}")))
             };
             let kind = match e.tag.raw {
+                "Canvas" => {
+                    e.check(&["width", "height", "gap", "padding"])?;
+                    let length = |key, default| {
+                        if e.value(key).is_some_and(|t| t.raw == "fill") {
+                            Ok(0)
+                        } else {
+                            e.extent(key).map(|v| v.unwrap_or(default))
+                        }
+                    };
+                    Container::Canvas(length("width", 0)?, length("height", 240)?)
+                }
                 "Grid" => {
                     e.check(&["columns", "gap", "padding"])?;
                     Container::Grid(dim("columns", 1, 12, 2)? as u8)
@@ -869,7 +960,7 @@ fn collect(
                 items: collect(e, children, names, budget)?,
             });
         } else {
-            let n = e.node()?;
+            let n = e.node(parent.tag.raw == "Canvas")?;
             if let Some(id) = &n.name
                 && !names.insert(id.clone())
             {
