@@ -7,7 +7,9 @@ pub const INK: Color32 = Color32::from_rgb(28, 38, 57);
 pub const BLUE: Color32 = Color32::from_rgb(47, 79, 207);
 pub const BORDER: Color32 = Color32::from_rgb(206, 215, 230);
 pub const MOBILE_BREAKPOINT: f32 = 480.;
-pub fn mobile_layout(width: f32) -> bool { width < MOBILE_BREAKPOINT }
+pub fn mobile_layout(width: f32) -> bool {
+    width < MOBILE_BREAKPOINT
+}
 
 /// One interactive pass per frame until the adapter exposes input IDs.
 pub fn configure(ctx: &egui::Context) {
@@ -439,7 +441,7 @@ fn layout(ui: &mut Ui, items: &[Layout], state: &mut LayoutState, leaf: &mut dyn
                             .show(ui, |ui| layout(ui, items, state, leaf));
                     }
                     Container::Row | Container::Grid(_) => {
-                        let mobile = ui.available_width() < 480.;
+                        let mobile = mobile_layout(ui.ctx().content_rect().width());
                         if mobile {
                             layout(ui, items, state, leaf);
                             return;
