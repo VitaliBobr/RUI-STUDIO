@@ -1401,7 +1401,9 @@ pub fn move_group(source: &str, from: usize, into: usize) -> Result<String> {
     let pad = indentation(source, dest.tag.span.start).unwrap_or_default();
     let mut edits = Edits::default();
     edits.0.push((span, String::new()));
-    edits.0.push((at..at, format!("{nl}{pad}    {body}{nl}{pad}")));
+    edits
+        .0
+        .push((at..at, format!("{nl}{pad}    {body}{nl}{pad}")));
     let next = edits.apply(source)?;
     parse(&next)?;
     Ok(next)

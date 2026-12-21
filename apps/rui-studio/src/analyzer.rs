@@ -451,10 +451,12 @@ fn executable() -> Option<PathBuf> {
     } else {
         "rust-analyzer"
     };
-    let cargo = std::env::var_os("CARGO_HOME").map(PathBuf::from).or_else(|| {
-        let home = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
-        std::env::var_os(home).map(|p| PathBuf::from(p).join(".cargo"))
-    });
+    let cargo = std::env::var_os("CARGO_HOME")
+        .map(PathBuf::from)
+        .or_else(|| {
+            let home = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+            std::env::var_os(home).map(|p| PathBuf::from(p).join(".cargo"))
+        });
     let path = std::env::var_os("PATH").unwrap_or_default();
     std::env::split_paths(&path)
         .chain(cargo.map(|p| p.join("bin")))
@@ -465,8 +467,9 @@ fn executable() -> Option<PathBuf> {
 
 impl Server {
     fn start(root: &Path) -> io::Result<Self> {
-        let path =
-            executable().ok_or_else(|| io::Error::other("выполните rustup component add rust-analyzer rust-src"))?;
+        let path = executable().ok_or_else(|| {
+            io::Error::other("выполните rustup component add rust-analyzer rust-src")
+        })?;
         let mut command = Command::new(&path);
         if let Some(bin) = path.parent() {
             let path = std::env::var_os("PATH").unwrap_or_default();
@@ -543,9 +546,9 @@ impl Server {
         match self.incoming.recv_timeout(POLL) {
             Ok(msg) => Ok(Some(msg)),
             Err(mpsc::RecvTimeoutError::Timeout) => Ok(None),
-            Err(mpsc::RecvTimeoutError::Disconnected) => {
-                Err(io::Error::other("сервер закрыл LSP. Проверьте rustup component add rust-analyzer rust-src"))
-            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => Err(io::Error::other(
+                "сервер закрыл LSP. Проверьте rustup component add rust-analyzer rust-src",
+            )),
         }
     }
 }
@@ -1061,7 +1064,10 @@ mod analyzer_ui_tests {
         let code = format!("{left} }}");
         for attempt in 0..300 {
             if let Some(result) = analyzer.update(&code, left.len(), attempt % 10 == 0)
-                && result.candidates.iter().any(|c| c.label.starts_with("standalone_field"))
+                && result
+                    .candidates
+                    .iter()
+                    .any(|c| c.label.starts_with("standalone_field"))
             {
                 assert!(!path.exists());
                 assert!(!dir.0.join("Cargo.toml").exists());
