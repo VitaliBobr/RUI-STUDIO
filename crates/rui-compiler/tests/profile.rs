@@ -22,6 +22,21 @@ fn diagnostics() -> Result<(), Box<dyn std::error::Error>> {
     );
     Ok(())
 }
+
+#[test]
+fn preserve_bom_and_crlf() -> Result<(), Box<dyn std::error::Error>> {
+    let source = include_str!("profile/help-crlf.rui");
+    assert!(source.starts_with('\u{feff}'));
+    assert!(source.contains("\r\n"));
+    assert!(!source.replace("\r\n", "").contains(['\r', '\n']));
+    let mut plan = parse(source)?;
+    assert_eq!(patch(source, &plan, None)?, source);
+    plan.title = "Помощь".into();
+    let expected = source.replacen("Справка", "Помощь", 1);
+    assert_eq!(patch(source, &plan, None)?, expected);
+    Ok(())
+}
+
 #[test]
 fn typed_roundtrip() -> Result<(), Box<dyn std::error::Error>> {
     let source = include_str!("profile/typed.rui");
