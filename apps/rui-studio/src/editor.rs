@@ -1,4 +1,5 @@
 mod cosmic;
+mod syntax;
 use super::*;
 pub(super) use cosmic::Cosmic;
 use egui::text::{CCursor, CCursorRange, LayoutJob};
@@ -9,8 +10,15 @@ const BACK: C = C::from_rgb(24, 33, 52);
 const BASE: C = C::from_rgb(220, 229, 250);
 const LINE: C = C::from_rgb(129, 147, 178);
 fn colorize(ui: &Ui, buf: &dyn TextBuffer, rust: bool) -> Arc<egui::Galley> {
-    use completion::Highlight;
     let source = buf.as_str();
+    styled(ui, source, completion::highlights(source, rust))
+}
+fn styled(
+    ui: &Ui,
+    source: &str,
+    spans: impl Iterator<Item = (std::ops::Range<usize>, completion::Highlight)>,
+) -> Arc<egui::Galley> {
+    use completion::Highlight;
     let mut job = LayoutJob::default();
     let mut append = |part: &str, color| {
         if !part.is_empty() {
@@ -27,7 +35,7 @@ fn colorize(ui: &Ui, buf: &dyn TextBuffer, rust: bool) -> Arc<egui::Galley> {
         }
     };
     let mut end = 0;
-    for (range, style) in completion::highlights(source, rust) {
+    for (range, style) in spans {
         let color = match style {
             Highlight::Comment => C::from_rgb(141, 161, 188),
             Highlight::String => C::from_rgb(137, 226, 194),
@@ -292,7 +300,13 @@ impl CompletionUi {
                             )
                             .truncate(),
                         );
-                        if row.on_hover_text(candidate.detail()).clicked() {
+                        let help = match candidate {
+                            Choice::Server(offer) => {
+                                offer.documentation.as_deref().unwrap_or(&offer.detail)
+                            }
+                            Choice::Local(item) => &item.detail,
+                        };
+                        if row.on_hover_text(help).clicked() {
                             choice = Some(i);
                         }
                     }

@@ -31,6 +31,7 @@ pub(super) struct Offers {
 pub(super) struct Offer {
     pub label: String,
     pub detail: String,
+    pub documentation: Option<String>,
     edit: Edit,
     other: Vec<Edit>,
 }
@@ -377,6 +378,12 @@ fn completions(result: &Value, source: &str) -> Option<Vec<Offer>> {
         offers.push(Offer {
             label: label.to_owned(),
             detail,
+            documentation: item
+                .get("documentation")
+                .and_then(|d| d.as_str().or_else(|| d.get("value")?.as_str()))
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| s.chars().take(2048).collect()),
             edit,
             other,
         });
@@ -662,7 +669,7 @@ fn run(shared: &Mutex<Shared>, path: &Path, ui: &egui::Context) -> io::Result<()
             "workspace": {"configuration": true, "workspaceFolders": true, "applyEdit": false},
             "general": {"positionEncodings": ["utf-16"]},
             "textDocument": {
-                "completion": {"completionItem": {"snippetSupport": false, "insertReplaceSupport": true}},
+                "completion": {"completionItem": {"documentationFormat":["plaintext"], "snippetSupport": false, "insertReplaceSupport": true}},
                 "signatureHelp": {"signatureInformation": {"documentationFormat": ["plaintext"]}},
                 "publishDiagnostics": {"versionSupport": true}
             }
@@ -901,7 +908,7 @@ mod tests {
     fn applies_server_replacement_and_import_atomically() -> io::Result<()> {
         let mut text = "// 🌱\nfn main() { thi }".to_owned();
         let reply = json!({"items":[{
-            "label":"thing",
+            "label":"thing","documentation":{"kind":"plaintext","value":"Вызов функции"},
             "textEdit": {
                 "replace":{"start":{"line":1,"character":12},"end":{"line":1,"character":15}},
                 "newText":"thing()"
@@ -916,6 +923,7 @@ mod tests {
         let items = completions(&reply, &text).ok_or_else(|| io::Error::other("no items"))?;
         assert_eq!(items.len(), 1);
         let item = items.first().ok_or_else(|| io::Error::other("no edit"))?;
+        assert_eq!(item.documentation.as_deref(), Some("Вызов функции"));
         let cursor = item.apply(&mut text, 0..0);
         assert_eq!(text, "use crate::thing;\n// 🌱\nfn main() { thing() }");
         assert_eq!(cursor, Some(text.chars().count() - 2));
@@ -928,6 +936,7 @@ mod tests {
         let offer = Offer {
             label: "abc".into(),
             detail: String::new(),
+            documentation: None,
             edit: Edit {
                 range: Some(0..3),
                 insert: "AB".into(),

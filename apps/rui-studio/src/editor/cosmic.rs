@@ -26,7 +26,8 @@ pub(super) struct Marks<'a> {
 pub(super) struct BufferState {
     editor: Editor<'static>,
 
-    source: String,
+    source: Arc<str>,
+    syntax: syntax::Syntax,
     starts: Vec<usize>,
     follow: bool,
 }
@@ -46,7 +47,8 @@ impl Default for BufferState {
         Self {
             editor: buffer(""),
 
-            source: String::new(),
+            source: Arc::from(""),
+            syntax: Default::default(),
             starts: vec![0],
             follow: false,
         }
@@ -57,8 +59,7 @@ fn byte(s: &str, index: usize) -> usize {
 }
 impl BufferState {
     fn index(&mut self, s: &str) {
-        self.source.clear();
-        self.source.push_str(s);
+        self.source = Arc::from(s);
         self.starts.clear();
         self.starts.push(0);
         self.starts
@@ -172,7 +173,7 @@ impl BufferState {
         marks: Marks<'_>,
         fonts: &mut Option<FontSystem>,
     ) -> View {
-        if self.source != *code {
+        if self.source.as_ref() != code.as_str() {
             let caret = if self.source.is_empty() {
                 0
             } else {
@@ -238,7 +239,13 @@ impl BufferState {
         let end = (first + (clip.height() / ROW).ceil() as usize + 4).min(self.starts.len());
         let start = self.start(first);
         let slice = code.get(start..self.start(end)).unwrap_or_default();
-        let galley = colorize(ui, &slice, marks.rust);
+        let spans = self.syntax.spans(
+            ui.ctx(),
+            &self.source,
+            start..start + slice.len(),
+            marks.rust,
+        );
+        let galley = styled(ui, slice, spans.iter().cloned());
         let pos = origin + vec2(0., first as f32 * ROW);
         let size = vec2(
             ui.available_width().max(galley.size().x + 14.),
