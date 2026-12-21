@@ -17,7 +17,7 @@ RUN case "$TARGET" in \
   linux) true ;; *) exit 2 ;; esac && rm -rf /var/lib/apt/lists/*
 COPY --from=seed /seed /opt/seed
 WORKDIR /opt/seed
-RUN case "$TARGET" in linux) triple=x86_64-unknown-linux-gnu ;; windows) triple=x86_64-pc-windows-gnu ;; android) triple=aarch64-linux-android ;; esac && cargo generate-lockfile && cargo fetch --locked --target "$triple" \
+RUN case "$TARGET" in windows) triple=x86_64-pc-windows-gnu ;; android) triple=aarch64-linux-android ;; *) triple=x86_64-unknown-linux-gnu ;; esac && cargo generate-lockfile && cargo fetch --locked --target x86_64-unknown-linux-gnu --target "$triple" \
     && chmod -R a+rX /opt/cargo /opt/seed
 COPY worker/entrypoint.sh /usr/local/bin/rui-build
 RUN chmod 755 /usr/local/bin/rui-build
