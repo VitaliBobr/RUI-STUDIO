@@ -715,7 +715,7 @@ fn completion_screenshots() -> Result<(), Box<dyn std::error::Error>> {
     let grid = "Window Visual \"Grid: перенос элементов\" {\n Column {\n Grid columns=2 gap=8 {\n Label first \"Первый\"\n Label second \"Второй\"\n Label third \"Третий\"\n }\n Label outside \"Снаружи\"\n }\n}";
     let mut h = harness(Document::open(output.join("Grid.rui"), grid)?);
     let from = h.get_by_label("Элемент outside").rect().center();
-    let to = h.get_by_label("Ячейка Grid 2, 2").rect().center();
+    let to = h.get_by_label("2 · 2").rect().center();
     h.event(egui::Event::PointerMoved(from));
     h.event(egui::Event::PointerButton {
         pos: from,
@@ -739,7 +739,7 @@ fn drag_to_numbered_grid_cell_and_undo() -> Result<(), Box<dyn std::error::Error
     let mut h = harness(Document::open(path, source)?);
 
     let from = h.get_by_label("Элемент first").rect().center();
-    let to = h.get_by_label("Ячейка Grid 1, 2").rect().center();
+    let to = h.get_by_label("1 · 2").rect().center();
     drag(&mut h, from, to);
     let form = &h.state().doc.current.draft.plan;
     assert_eq!(
@@ -748,7 +748,7 @@ fn drag_to_numbered_grid_cell_and_undo() -> Result<(), Box<dyn std::error::Error
     );
 
     let from = h.get_by_label("Элемент outside").rect().center();
-    let to = h.get_by_label("Ячейка Grid 2, 2").rect().center();
+    let to = h.get_by_label("2 · 2").rect().center();
     drag(&mut h, from, to);
     let form = &h.state().doc.current.draft.plan;
     assert_eq!(form.layout.first().map(studio_core::Layout::count), Some(4));

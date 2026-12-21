@@ -189,6 +189,16 @@ impl CompletionUi {
             .map(|c| c.primary)
             .or_else(|| using_popup.then(|| CCursor::new(self.caret)));
         let Some(cursor) = cursor.filter(|_| out.response.has_focus() || using_popup) else {
+            // Diagnostics do not require keyboard focus. Opening the analyzer
+            // from its toolbar link should analyze the existing buffer immediately.
+            if let Some(analyzer) = analyzer {
+                let anchor = out
+                    .state
+                    .cursor
+                    .char_range()
+                    .map_or_else(|| code.chars().count(), |range| range.primary.index.0);
+                let _ = analyzer.update(code, anchor, false);
+            }
             *self = Self::default();
             return false;
         };
