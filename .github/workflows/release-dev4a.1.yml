@@ -1,0 +1,117 @@
+name: Publish RUI Studio Dev4a.1 preview
+on:
+  push:
+    branches: [release/dev4a.1]
+    paths: [.github/workflows/release-dev4a.1.yml]
+permissions:
+  contents: read
+concurrency:
+  group: rui-studio-dev4a.1-release
+  cancel-in-progress: false
+env:
+  SOURCE_SHA: e73d669ab3f5355c0a05d7c5073d788891a468ee
+  RELEASE_TAG: v0.1.0-dev4a.1
+
+jobs:
+  package-windows:
+    name: Package Windows x64
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+      - run: cargo build --release --locked -p rui-studio -p rui-cli -p rui-greeting
+      - name: Smoke check and package
+        shell: pwsh
+        run: |
+          & ./target/release/rui-greeting.exe --smoke
+          if ($LASTEXITCODE -ne 0) { throw 'Greeting smoke check failed' }
+          $dir = 'dist/rui-studio-dev4a.1-windows-x64'
+          New-Item -ItemType Directory -Path $dir -Force | Out-Null
+          Copy-Item -Path target/release/rui-studio.exe,target/release/rui-cli.exe,target/release/rui-greeting.exe -Destination $dir
+          Copy-Item -Path LICENSE-MIT,LICENSE-APACHE,README.md -Destination $dir
+          Copy-Item -Path docs -Destination $dir -Recurse
+          Compress-Archive -Path $dir -DestinationPath "dist/rui-studio-dev4a.1-windows-x64.zip"
+          Expand-Archive -LiteralPath 'dist/rui-studio-dev4a.1-windows-x64.zip' -DestinationPath 'dist/probe'
+          if (!(Test-Path -LiteralPath 'dist/probe/rui-studio-dev4a.1-windows-x64/rui-studio.exe' -PathType Leaf)) { throw 'Studio is missing from the archive' }
+          & ./dist/probe/rui-studio-dev4a.1-windows-x64/rui-greeting.exe --smoke
+          if ($LASTEXITCODE -ne 0) { throw 'Packaged example did not run' }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: rui-package-windows
+          path: dist/rui-studio-dev4a.1-windows-x64.zip
+          if-no-files-found: error
+
+  package-linux:
+    name: Package Linux x64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+      - run: cargo build --release --locked -p rui-studio -p rui-cli -p rui-greeting
+      - name: Smoke check and package
+        shell: bash
+        run: |
+          target/release/rui-greeting --smoke
+          dir=dist/rui-studio-dev4a.1-linux-x64
+          mkdir -p "$dir"
+          install -m 755 target/release/{rui-studio,rui-cli,rui-greeting} "$dir"
+          cp -R LICENSE-MIT LICENSE-APACHE README.md docs "$dir"
+          tar -C dist -czf dist/rui-studio-dev4a.1-linux-x64.tar.gz "${dir##*/}"
+          mkdir -p dist/probe
+          tar -C dist/probe -xzf dist/rui-studio-dev4a.1-linux-x64.tar.gz
+          test -x dist/probe/rui-studio-dev4a.1-linux-x64/rui-studio
+          dist/probe/rui-studio-dev4a.1-linux-x64/rui-greeting --smoke
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: rui-package-linux
+          path: dist/rui-studio-dev4a.1-linux-x64.tar.gz
+          if-no-files-found: error
+
+  publish:
+    name: Publish verified archives
+    if: github.repository == 'VitaliBobr/RUI-STUDIO' && github.ref == 'refs/heads/release/dev4a.1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    needs: [package-windows, package-linux]
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: rui-package-*
+          path: dist
+          merge-multiple: true
+      - name: Create preview release and verify its assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          cd dist
+          win=rui-studio-dev4a.1-windows-x64.zip
+          lin=rui-studio-dev4a.1-linux-x64.tar.gz
+          test -s "$win"
+          test -s "$lin"
+          sha256sum "$win" "$lin" > SHA256SUMS.txt
+          cat > notes.md <<'EOF'
+          Предварительный выпуск RUI Studio Dev4a.1 для Windows x64 и Linux x64.
+
+          - Windows: распакуйте ZIP и запустите `rui-studio.exe`.
+          - Linux: распакуйте tar.gz и запустите `./rui-studio` в графическом сеансе. Сборка для Ubuntu 24.04 (glibc 2.39).
+          - Урок внутри программы: **Справка** или **F1**. Шаблоны: **Ctrl+N → Приветствие** или **Базовые примеры**.
+          - В архиве также есть демонстрационное приложение `rui-greeting`, утилита `rui-cli`, документация и лицензии. Rust нужен для сборки своих форм, но не для запуска готовой Studio.
+          - [Инструкция по сборке и запуску](https://github.com/VitaliBobr/RUI-STUDIO/blob/v0.1.0-dev4a.1/docs/getting-started.md).
+          EOF
+          gh release create "$RELEASE_TAG" "$win" "$lin" SHA256SUMS.txt \
+            --target "$SOURCE_SHA" --title 'RUI Studio Dev4a.1' --prerelease --draft --notes-file notes.md
+          actual="$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name' | sort)"
+          expected="$(printf '%s\n' "$win" "$lin" SHA256SUMS.txt | sort)"
+          test "$actual" = "$expected"
+          gh release edit "$RELEASE_TAG" --draft=false
+          gh release view "$RELEASE_TAG" --json url,isDraft,isPrerelease,assets
