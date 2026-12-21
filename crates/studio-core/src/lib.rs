@@ -2,11 +2,13 @@
 pub mod completion;
 pub mod export;
 pub use rui_compiler::{
-    Destination, container_settings, format_plan, node_line, parse, regroup, transfer,
+    Destination, container_settings, edit_group, explicit_column, format_plan, move_group,
+    node_line, parse, regroup, transfer,
 };
 pub use rui_model::{Container, EventBinding, EventKind, FormPlan, Kind, Layout, MAX_NODES, Node};
 use std::io;
 mod files;
+mod metadata;
 mod methods;
 use std::path::{Path, PathBuf};
 
@@ -22,6 +24,7 @@ impl Draft {
             return;
         }
         let prefix = match kind {
+            Kind::PasswordBox => "password",
             Kind::TextBox => "input",
             Kind::Label => "label",
             Kind::Slider => "slider",
@@ -43,7 +46,7 @@ impl Draft {
         let mut n = Node::new(kind);
         n.name = Some(name);
         match kind {
-            Kind::TextBox => {
+            Kind::TextBox | Kind::PasswordBox => {
                 n.fill = true;
                 n.placeholder = "Введите текст".into();
             }
@@ -107,6 +110,7 @@ use files::Change;
 use rui_compiler::Diagnostic;
 #[derive(Clone, PartialEq, Eq)]
 pub struct Snapshot {
+    ids: Option<metadata::Ids>,
     pub draft: Draft,
     pub source: String,
     pub rust: String,
@@ -174,6 +178,8 @@ pub struct Document {
     redo: Vec<Snapshot>,
     view: Stored,
     logic: Stored,
+    meta: Option<String>,
+    pub metadata_warning: Option<String>,
 }
 pub struct MethodPosition {
     pub name: String,
@@ -261,7 +267,16 @@ impl Document {
             .iter()
             .position(|n| n.kind == Kind::Button)
             .or_else(|| (!plan.children.is_empty()).then_some(0));
+        let sidecar = view.path.with_added_extension("meta");
+        let meta = files::read(&sidecar).ok().flatten();
+        let ids = if view.original.is_none() && sidecar.exists() {
+            None
+        } else {
+            metadata::Ids::load(meta.as_deref(), &plan)
+        };
+        let selected = ids.as_ref().and_then(|v| v.selected).or(selected);
         let current = Snapshot {
+            ids,
             draft: Draft { plan, selected },
             source: view.baseline.clone(),
             rust: logic.baseline.clone(),
@@ -272,6 +287,8 @@ impl Document {
             current,
             view,
             logic,
+            meta,
+            metadata_warning: None,
             undo: vec![],
             redo: vec![],
         })
@@ -333,6 +350,9 @@ impl Document {
                             .position(|n| n.name.as_deref() == Some(key))
                     })
                     .or_else(|| old.filter(|i| *i < plan.children.len()));
+                if let Some(ids) = &mut c.ids {
+                    ids.sync(&plan, false);
+                }
                 c.draft.plan = plan;
                 c.error = None;
             }
@@ -365,6 +385,9 @@ impl Document {
             },
         ) {
             Ok(text) => {
+                if let Some(ids) = &mut c.ids {
+                    ids.sync(&c.draft.plan, true);
+                }
                 c.source = text;
                 c.error = None;
                 c.inspector_error = false;
@@ -399,12 +422,13 @@ impl Document {
                 EventKind::Change => matches!(
                     n.kind,
                     Kind::TextBox
+                        | Kind::PasswordBox
                         | Kind::Checkbox
                         | Kind::Slider
                         | Kind::ComboBox
                         | Kind::RadioButton
                 ),
-                EventKind::Submit => n.kind == Kind::TextBox,
+                EventKind::Submit => matches!(n.kind, Kind::TextBox | Kind::PasswordBox),
             })
             .ok_or_else(|| io::Error::other("Выберите элемент, поддерживающий событие"))?;
         let (name, typed) = if let Some((name, typed)) = node.event(event) {
@@ -515,6 +539,17 @@ impl Document {
         ])?;
         self.view.accept(v, &self.current.source);
         self.logic.accept(r, &self.current.rust);
+        let sidecar = self.view.path.with_added_extension("meta");
+        self.metadata_warning = None;
+        if let Some(ids) = &self.current.ids {
+            let selected = self.current.draft.selected;
+            match ids.save(&sidecar, self.meta.as_deref(), selected) {
+                Ok(text) => self.meta = Some(text),
+                Err(e) => self.metadata_warning = Some(format!("Не обновлён .meta: {e}")),
+            }
+        } else {
+            self.metadata_warning = Some("Файл .meta оставлен без изменений".into());
+        }
         Ok(())
     }
 }

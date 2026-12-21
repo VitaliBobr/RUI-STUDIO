@@ -7,6 +7,7 @@ pub const MAX_SOURCE: usize = 256 * 1024;
 pub enum Kind {
     Label,
     TextBox,
+    PasswordBox,
     ComboBox,
     RadioButton,
     Image,
@@ -20,6 +21,7 @@ impl Kind {
     pub fn name(self) -> &'static str {
         match self {
             Self::Label => "Label",
+            Self::PasswordBox => "PasswordBox",
             Self::TextBox => "TextBox",
             Self::Checkbox => "Checkbox",
             Self::Slider => "Slider",
@@ -62,6 +64,17 @@ pub struct Node {
     pub placeholder: String,
     pub value: u8,
     pub fill: bool,
+    pub enabled: bool,
+    pub visible: bool,
+    pub font_size: Option<u8>,
+    pub canvas: bool,
+    pub x: i16,
+    pub y: i16,
+    pub width: Option<u16>,
+    pub height: Option<u16>,
+    pub color: Option<u32>,
+    pub background: Option<u32>,
+    pub radius: Option<u8>,
     pub handler: Option<String>,
     pub typed: bool,
     pub on_change: Option<EventBinding>,
@@ -97,6 +110,17 @@ impl Node {
             placeholder: String::new(),
             value: 0,
             fill: false,
+            enabled: true,
+            visible: true,
+            font_size: None,
+            canvas: false,
+            x: 0,
+            y: 0,
+            width: None,
+            height: None,
+            color: None,
+            background: None,
+            radius: None,
             handler: None,
             typed: false,
             on_change: None,
@@ -119,6 +143,7 @@ pub struct FormPlan {
     pub instance: Instance,
     pub name: String,
     pub title: String,
+    pub size: Option<(u16, u16)>,
     pub padding: u8,
     pub gap: u8,
     pub children: Vec<Node>,
@@ -190,11 +215,13 @@ pub enum Container {
     Row,
     Column,
     Grid(u8),
+    Canvas(u16, u16),
     ScrollArea(u16),
 }
 impl Container {
     pub fn tag(self) -> &'static str {
         match self {
+            Self::Canvas(..) => "Canvas",
             Self::Row => "Row",
             Self::Column => "Column",
             Self::Grid(_) => "Grid",
@@ -203,6 +230,10 @@ impl Container {
     }
     pub fn header(self) -> String {
         match self {
+            Self::Canvas(w, h) => {
+                let length = |n: u16| if n == 0 { "fill".into() } else { n.to_string() };
+                format!("Canvas width={} height={}", length(w), length(h))
+            }
             Self::Grid(n) => format!("Grid columns={n}"),
             Self::ScrollArea(h) => format!("ScrollArea height={h}"),
             _ => self.tag().into(),

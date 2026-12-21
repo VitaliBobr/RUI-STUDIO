@@ -58,7 +58,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
         // This smoke check inspects paint commands without uploading textures.
         output.textures_delta.clear();
-        if count != app.form.plan.children.len() || output.shapes.is_empty() {
+        if count != app.form.plan.children.iter().filter(|n| n.visible).count() || output.shapes.is_empty() {
             return Err("Пустой кадр".into());
         }
         println!(
@@ -70,8 +70,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     let title = app.form.plan.title.clone();
+    let (width, height) = app.form.plan.size.unwrap_or((430, 260));
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([430., 260.]),
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([f32::from(width), f32::from(height)]),
         ..Default::default()
     };
     eframe::run_native(

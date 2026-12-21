@@ -34,7 +34,10 @@ pub fn valid_name(s: &str) -> bool {
 }
 
 mod syntax;
-pub use syntax::{Destination, container_settings, node_line, parse, patch, regroup, transfer};
+pub use syntax::{
+    Destination, container_settings, edit_group, explicit_column, move_group, node_line, parse,
+    patch, regroup, transfer,
+};
 
 fn quote(s: &str) -> String {
     format!(
@@ -48,8 +51,12 @@ fn quote(s: &str) -> String {
 }
 
 pub fn format_plan(plan: &FormPlan) -> String {
+    let size = plan
+        .size
+        .map(|(w, h)| format!(" size={w},{h}"))
+        .unwrap_or_default();
     let mut s = format!(
-        "Window {} {} {{\n    Column padding={} gap={} {{\n",
+        "Window {} {}{size} {{\n    Column padding={} gap={} {{\n",
         plan.name,
         quote(&plan.title),
         plan.padding,
@@ -109,6 +116,33 @@ pub fn format_plan(plan: &FormPlan) -> String {
                 Kind::Slider | Kind::ProgressBar | Kind::ComboBox | Kind::RadioButton
             ) {
                 s.push_str(&format!(" value={}", node.value));
+            }
+            if node.canvas {
+                s.push_str(&format!(" position={},{}", node.x, node.y));
+                if let Some(w) = node.width {
+                    s.push_str(&format!(" width={w}"));
+                }
+                if let Some(h) = node.height {
+                    s.push_str(&format!(" height={h}"));
+                }
+            }
+            if !node.visible {
+                s.push_str(" visible=false");
+            }
+            if !node.enabled {
+                s.push_str(" enabled=false");
+            }
+            if let Some(size) = node.font_size {
+                s.push_str(&format!(" font_size={size}"));
+            }
+            if let Some(rgb) = node.color {
+                s.push_str(&format!(" color=#{rgb:06X}"));
+            }
+            if let Some(rgb) = node.background {
+                s.push_str(&format!(" background=#{rgb:06X}"));
+            }
+            if let Some(radius) = node.radius {
+                s.push_str(&format!(" radius={radius}"));
             }
             if node.fill {
                 s.push_str(" width=fill");
@@ -200,13 +234,30 @@ pub fn event_signature_matches(
     kind: rui_model::EventKind,
     typed: bool,
 ) -> bool {
-    s.receiver()
-        .is_some_and(|r| r.reference.is_some() && r.mutability.is_some())
-        && s.asyncness.is_none()
-        && s.unsafety.is_none()
-        && s.inputs.len() == 1 + usize::from(typed)
-        && (!typed
-            || matches!(s.inputs.last(),Some(syn::FnArg::Typed(a)) if matches!(a.ty.as_ref(),syn::Type::Path(t) if t.path.segments.last().is_some_and(|seg|seg.ident==kind.rust_type()))))
+    let mutable = s
+        .receiver()
+        .is_some_and(|r| r.reference.is_some() && r.mutability.is_some());
+    if !mutable || s.asyncness.is_some() || s.unsafety.is_some() {
+        return false;
+    }
+    if s.inputs.len() != 1 + usize::from(typed) {
+        return false;
+    }
+    if !typed {
+        return true;
+    }
+    let Some(syn::FnArg::Typed(arg)) = s.inputs.last() else {
+        return false;
+    };
+    let syn::Type::Path(ty) = arg.ty.as_ref() else {
+        return false;
+    };
+    // Runtime events are concrete types. A matching name alone also accepts
+    // invalid signatures such as ChangeEvent<String> until the Cargo build.
+    ty.path
+        .segments
+        .last()
+        .is_some_and(|seg| seg.ident == kind.rust_type() && seg.arguments.is_none())
 }
 pub fn check_version(dir: &std::path::Path) -> Result<(), Diagnostic> {
     let dir = std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf());

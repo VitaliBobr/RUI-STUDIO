@@ -100,6 +100,13 @@ fn tokens(source: &str) -> Result<Vec<Token<'_>>> {
                 1
             }
             '-' if tail.starts_with("->") => 2,
+            '-' | '#' => {
+                1 + tail
+                    .bytes()
+                    .skip(1)
+                    .take_while(|b| b.is_ascii_hexdigit())
+                    .count()
+            }
             c if c.is_ascii_alphanumeric() || c == '_' => tail
                 .bytes()
                 .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_')
@@ -179,7 +186,42 @@ impl<'a> Element<'a> {
             .filter(|n| *n <= 96)
             .ok_or_else(|| v.fail("E022", "Ожидается целое число 0…96"))
     }
-    fn node(&self) -> Result<Node> {
+    fn extent(&self, key: &str) -> Result<Option<u16>> {
+        self.value(key)
+            .map(|t| {
+                t.raw
+                    .parse::<u16>()
+                    .ok()
+                    .filter(|v| (1..=8192).contains(v))
+                    .ok_or_else(|| t.fail("E022", "Размер должен быть от 1 до 8192"))
+            })
+            .transpose()
+    }
+    fn rgb(&self, key: &str) -> Result<Option<u32>> {
+        self.value(key)
+            .map(|t| {
+                t.raw
+                    .strip_prefix('#')
+                    .filter(|hex| hex.len() == 6)
+                    .and_then(|hex| u32::from_str_radix(hex, 16).ok())
+                    .ok_or_else(|| t.fail("E022", "Ожидается цвет #RRGGBB"))
+            })
+            .transpose()
+    }
+    fn node(&self, canvas: bool) -> Result<Node> {
+        let check = |keys: &[&str]| {
+            let mut allowed = keys.to_vec();
+            allowed.extend(["enabled", "visible"]);
+            if canvas {
+                allowed.extend(["x", "y", "height"]);
+            }
+            match self.tag.raw {
+                "Button" => allowed.extend(["background", "color", "radius", "font_size"]),
+                "Label" => allowed.extend(["color", "font_size"]),
+                _ => {}
+            }
+            self.check(&allowed)
+        };
         if !self.children.is_empty() {
             return Err(self
                 .tag
@@ -187,11 +229,11 @@ impl<'a> Element<'a> {
         }
         let kind = match self.tag.raw {
             "Image" => {
-                self.check(&["text", "width"])?;
+                check(&["text", "width"])?;
                 Kind::Image
             }
             "ComboBox" | "RadioButton" => {
-                self.check(&["text", "value", "width", "on_change"])?;
+                check(&["text", "value", "width", "on_change"])?;
                 if self.tag.raw == "ComboBox" {
                     Kind::ComboBox
                 } else {
@@ -199,28 +241,32 @@ impl<'a> Element<'a> {
                 }
             }
             "Label" => {
-                self.check(&["text", "width"])?;
+                check(&["text", "width"])?;
                 Kind::Label
             }
+            "PasswordBox" => {
+                check(&["placeholder", "width", "on_change", "on_submit"])?;
+                Kind::PasswordBox
+            }
             "TextBox" => {
-                self.check(&["text", "placeholder", "width", "on_change", "on_submit"])?;
+                check(&["text", "placeholder", "width", "on_change", "on_submit"])?;
                 Kind::TextBox
             }
             "Checkbox" | "CheckBox" => {
-                self.check(&["text", "checked", "width", "on_change"])?;
+                check(&["text", "checked", "width", "on_change"])?;
                 Kind::Checkbox
             }
             "Slider" | "ProgressBar" => {
                 if self.tag.raw == "Slider" {
-                    self.check(&["text", "value", "width", "on_change"])?;
+                    check(&["text", "value", "width", "on_change"])?;
                     Kind::Slider
                 } else {
-                    self.check(&["text", "value", "width"])?;
+                    check(&["text", "value", "width"])?;
                     Kind::ProgressBar
                 }
             }
             "Button" => {
-                self.check(&["text", "width", "on_click"])?;
+                check(&["text", "width", "on_click"])?;
                 Kind::Button
             }
             _ => {
@@ -228,6 +274,27 @@ impl<'a> Element<'a> {
             }
         };
         let mut node = Node::new(kind);
+        let flag = |key| {
+            self.value(key).map_or(Ok(true), |t| match t.raw {
+                "true" => Ok(true),
+                "false" => Ok(false),
+                _ => Err(t.fail("E022", "Ожидается true или false")),
+            })
+        };
+        node.enabled = flag("enabled")?;
+        node.visible = flag("visible")?;
+        node.color = self.rgb("color")?;
+        node.background = self.rgb("background")?;
+        if self.value("radius").is_some() {
+            node.radius = Some(self.number("radius")?);
+        }
+        if let Some(t) = self.value("font_size") {
+            let size = self.number("font_size")?;
+            if size == 0 {
+                return Err(t.fail("E022", "Размер шрифта должен быть положительным"));
+            }
+            node.font_size = Some(size);
+        }
         node.name = self.name.as_ref().map(|t| t.raw.to_owned());
         node.text = self
             .value("text")
@@ -286,10 +353,30 @@ impl<'a> Element<'a> {
         }
         node.on_change = event("on_change");
         node.on_submit = event("on_submit");
+        if canvas {
+            let coordinate = |key| {
+                self.value(key).map_or(Ok(0), |t| {
+                    t.raw
+                        .parse::<i16>()
+                        .map_err(|_| t.fail("E022", "Ожидается целая координата i16"))
+                })
+            };
+            node.canvas = true;
+            node.x = coordinate("x")?;
+            node.y = coordinate("y")?;
+
+            if !self.value("height").is_some_and(|t| t.raw == "auto") {
+                node.height = self.extent("height")?;
+            }
+        }
         if let Some(t) = self.value("width") {
             node.fill = match t.raw {
                 "fill" => true,
                 "auto" => false,
+                _ if canvas => {
+                    node.width = self.extent("width")?;
+                    false
+                }
                 _ => return Err(t.fail("E022", "Поддержаны width=fill и width=auto")),
             };
         }
@@ -333,20 +420,22 @@ impl<'a> Parser<'a> {
         if value.line != key.line || value.raw == "}" {
             return Err(key.fail("E002", "Требуется значение свойства"));
         }
-        if value.raw == "-" {
+        if value.raw.starts_with('-') && !matches!(key.raw, "x" | "y" | "position") {
             return Err(value.fail("E022", "Отрицательный размер недопустим"));
         }
-        if key.raw == "size" && self.is(",") {
-            self.take()?;
-            let _ = self.take()?;
-        }
-        if (key.raw == "size" && (e.props.contains_key("width") || e.props.contains_key("height")))
-            || (matches!(key.raw, "width" | "height") && e.props.contains_key("size"))
-        {
-            return Err(key.fail("E021", "Размер указан дважды"));
-        }
-        if matches!(key.raw, "x" | "y" | "position") {
-            return Err(key.fail("E023", "Координаты допустимы только внутри Canvas"));
+        if matches!(key.raw, "size" | "position") {
+            let (a, b) = if key.raw == "size" {
+                ("width", "height")
+            } else {
+                ("x", "y")
+            };
+            self.need(",", key.line)?;
+            let second = self.take()?;
+            if second.line != key.line {
+                return Err(second.fail("E002", "Требуются два значения в одной строке"));
+            }
+            e.put(a, key.span.start, value)?;
+            return e.put(b, second.span.start, second);
         }
         let value = if matches!(key.raw, "on_click" | "on_change" | "on_submit") {
             self.event(value)?
@@ -379,9 +468,6 @@ impl<'a> Parser<'a> {
     }
     fn element(&mut self) -> Result<Element<'a>> {
         let tag = self.take()?;
-        if tag.raw == "Canvas" {
-            return Err(tag.fail("E011", "Canvas пока не поддерживается в Dev4a"));
-        }
         let line = tag.line;
         let mut e = Element {
             end: tag.span.end,
@@ -483,8 +569,9 @@ fn syntax(source: &str) -> Result<Element<'_>> {
     };
     let mut root = p.element()?;
     if root.tag.raw == "Window"
-        && root.children.len() == 1
-        && root.children.first().is_some_and(|c| c.tag.raw != "Column")
+        && root.close.is_some()
+        && root.children.len() <= 1
+        && root.children.first().is_none_or(|c| c.tag.raw != "Column")
     {
         let mut tag = root.tag.clone();
         tag.raw = "Column";
@@ -510,7 +597,12 @@ pub fn parse(source: &str) -> Result<FormPlan> {
     if root.tag.raw != "Window" {
         return Err(root.tag.fail("E011", "Ожидается Window"));
     }
-    root.check(&["title"])?;
+    root.check(&["title", "width", "height"])?;
+    let size = match (root.extent("width")?, root.extent("height")?) {
+        (Some(w), Some(h)) => Some((w, h)),
+        (None, None) => None,
+        _ => return Err(root.tag.fail("E022", "Укажите оба размера окна")),
+    };
     if root.children.len() != 1 {
         return Err(root.tag.fail("E010", "Окно должно содержать одну колонку"));
     }
@@ -552,6 +644,7 @@ pub fn parse(source: &str) -> Result<FormPlan> {
     }
     Ok(FormPlan {
         instance: Default::default(),
+        size,
         layout,
         name,
         title,
@@ -604,12 +697,39 @@ impl Edits {
                 self.prop(e, "value", Some(new.value.to_string()));
             }
         }
-        if old.fill != new.fill {
-            self.prop(
-                e,
-                "width",
-                Some(if new.fill { "fill" } else { "auto" }.into()),
-            );
+        if old.enabled != new.enabled {
+            self.prop(e, "enabled", Some(new.enabled.to_string()));
+        }
+        if old.visible != new.visible {
+            self.prop(e, "visible", Some(new.visible.to_string()));
+        }
+        if old.font_size != new.font_size {
+            self.prop(e, "font_size", new.font_size.map(|n| n.to_string()));
+        }
+        if old.radius != new.radius {
+            self.prop(e, "radius", new.radius.map(|n| n.to_string()));
+        }
+        if old.color != new.color {
+            self.prop(e, "color", new.color.map(|n| format!("#{n:06X}")));
+        }
+        if old.background != new.background {
+            let value = new.background.map(|n| format!("#{n:06X}"));
+            self.prop(e, "background", value);
+        }
+        if old.x != new.x {
+            self.prop(e, "x", Some(new.x.to_string()));
+        }
+        if old.y != new.y {
+            self.prop(e, "y", Some(new.y.to_string()));
+        }
+        if old.fill != new.fill || old.width != new.width {
+            let default = if new.fill { "fill" } else { "auto" };
+            let width = new.width.map_or_else(|| default.into(), |v| v.to_string());
+            self.prop(e, "width", Some(width));
+        }
+        if old.height != new.height {
+            let height = new.height.map_or_else(|| "auto".into(), |v| v.to_string());
+            self.prop(e, "height", Some(height));
         }
         for (key, before, after) in [
             ("on_change", &old.on_change, &new.on_change),
@@ -817,7 +937,10 @@ pub fn node_line(source: &str, index: usize) -> Option<usize> {
 }
 
 fn group(e: &Element<'_>) -> bool {
-    matches!(e.tag.raw, "Column" | "Row" | "Grid" | "ScrollArea")
+    matches!(
+        e.tag.raw,
+        "Column" | "Row" | "Grid" | "ScrollArea" | "Canvas"
+    )
 }
 fn collect(
     parent: &Element<'_>,
@@ -831,6 +954,9 @@ fn collect(
             .checked_sub(1)
             .ok_or_else(|| e.tag.fail("G002", "Не более 256 элементов и контейнеров"))?;
         if group(e) {
+            if parent.tag.raw == "Canvas" {
+                return Err(e.tag.fail("E011", "В Canvas пока доступны только виджеты"));
+            }
             if e.name.is_some() || e.close.is_none() {
                 return Err(e.tag.fail("E011", "Нужен блок контейнера без имени"));
             }
@@ -845,6 +971,17 @@ fn collect(
                     .ok_or_else(|| t.fail("E022", &format!("Допустимо {min}…{max}")))
             };
             let kind = match e.tag.raw {
+                "Canvas" => {
+                    e.check(&["width", "height", "gap", "padding"])?;
+                    let length = |key, default| {
+                        if e.value(key).is_some_and(|t| t.raw == "fill") {
+                            Ok(0)
+                        } else {
+                            e.extent(key).map(|v| v.unwrap_or(default))
+                        }
+                    };
+                    Container::Canvas(length("width", 0)?, length("height", 240)?)
+                }
                 "Grid" => {
                     e.check(&["columns", "gap", "padding"])?;
                     Container::Grid(dim("columns", 1, 12, 2)? as u8)
@@ -869,7 +1006,7 @@ fn collect(
                 items: collect(e, children, names, budget)?,
             });
         } else {
-            let n = e.node()?;
+            let n = e.node(parent.tag.raw == "Canvas")?;
             if let Some(id) = &n.name
                 && !names.insert(id.clone())
             {
@@ -922,6 +1059,7 @@ pub fn regroup(
     } else {
         "\n"
     };
+    let mut expected = parse(source)?.children;
     if let Some(tag) = kind {
         let tail = parent.children.get(first..).ok_or_else(ambiguous)?;
         let last = tail
@@ -930,10 +1068,21 @@ pub fn regroup(
         let start = leaf.tag.span.start;
         let end = block(last, source).end;
         let pad = indentation(source, start).unwrap_or_default();
-        let body = source
-            .get(start..end)
-            .ok_or_else(ambiguous)?
-            .replace(nl, &format!("{nl}    "));
+        let mut body = source.get(start..end).ok_or_else(ambiguous)?.to_owned();
+        if matches!(tag, Container::Canvas(..)) {
+            let count = amount.min(tail.len());
+            for (offset, item) in tail.iter().take(count).enumerate().rev() {
+                if group(item) {
+                    return Err(item.tag.fail("E011", "Выберите только виджеты"));
+                }
+                let n = expected.get_mut(index + offset).ok_or_else(ambiguous)?;
+                n.canvas = true;
+                n.x = 8;
+                n.y = (offset * 44 + 8) as i16;
+                body.insert_str(item.insert - start, &format!(" x=8 y={}", n.y));
+            }
+        }
+        let body = body.replace(nl, &format!("{nl}    "));
         edits.0.push((
             start..end,
             format!("{} gap=8 {{{nl}{pad}    {body}{nl}{pad}}}", tag.header()),
@@ -955,11 +1104,46 @@ pub fn regroup(
                 .tag
                 .fail("G005", "Сначала перенесите свойства в заголовок контейнера"));
         }
+        if parent.tag.raw == "Canvas" {
+            let from = index.checked_sub(first).ok_or_else(ambiguous)?;
+            for (offset, item) in parent.children.iter().enumerate() {
+                let n = expected.get_mut(from + offset).ok_or_else(ambiguous)?;
+                n.canvas = false;
+                n.x = 0;
+                n.y = 0;
+                n.width = None;
+                n.height = None;
+                for (a, b, pair) in [("x", "y", "position"), ("width", "height", "size")] {
+                    if let Some(prop) = item.props.get(a)
+                        && source
+                            .get(prop.span.clone())
+                            .is_some_and(|s| s.starts_with(pair))
+                    {
+                        let end = item.props.get(b).ok_or_else(ambiguous)?.span.end;
+                        let value = if a == "width" && n.fill {
+                            if prop.value.line > item.tag.line {
+                                "width: fill"
+                            } else {
+                                "width=fill"
+                            }
+                        } else {
+                            ""
+                        };
+                        edits.0.push((prop.span.start..end, value.into()));
+                    } else {
+                        if a != "width" || !n.fill {
+                            edits.prop(item, a, None);
+                        }
+                        edits.prop(item, b, None);
+                    }
+                }
+            }
+        }
         edits.0.push((start..brace + 1, String::new()));
         edits.0.push((close..close + 1, String::new()));
     }
     let new = edits.apply(source)?;
-    if parse(&new)?.children != parse(source)?.children {
+    if parse(&new)?.children != expected {
         return Err(ambiguous());
     }
     Ok(new)
@@ -1153,4 +1337,74 @@ pub fn transfer(
         return Err(ambiguous());
     }
     Ok((text, selected))
+}
+
+pub fn explicit_column(source: &str) -> bool {
+    syntax(source).is_ok_and(|root| {
+        root.children
+            .first()
+            .is_some_and(|col| col.tag.span != root.tag.span)
+    })
+}
+
+/// Index zero denotes the root layout; synthetic roots have no removable span.
+pub fn edit_group(source: &str, index: usize, add: Option<Container>) -> Result<String> {
+    let root = syntax(source)?;
+    let col = root.children.first().ok_or_else(ambiguous)?;
+    let mut list = Vec::new();
+    groups(col, &mut list);
+    let group = list.get(index).ok_or_else(ambiguous)?;
+    let mut text = source.to_owned();
+    let nl = if source.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    if let Some(kind) = add {
+        let close = group.close.ok_or_else(ambiguous)?;
+        let pad = indentation(source, group.tag.span.start).unwrap_or_default();
+        let body = format!("{nl}{pad}    {} {{{nl}{pad}    }}{nl}{pad}", kind.header());
+        if group.tag.span == root.tag.span && !group.children.is_empty() {
+            let first = group.children.first().ok_or_else(ambiguous)?;
+            text.insert_str(close, &format!("{body}}}{nl}"));
+            text.insert_str(first.tag.span.start, &format!("Column {{{nl}"));
+        } else {
+            text.insert_str(close, &body);
+        }
+    } else {
+        if group.tag.span == root.tag.span {
+            return Err(ambiguous());
+        }
+        text.replace_range(group.tag.span.start..group.end, "");
+    }
+    parse(&text)?;
+    Ok(text)
+}
+
+pub fn move_group(source: &str, from: usize, into: usize) -> Result<String> {
+    let root = syntax(source)?;
+    let mut list = Vec::new();
+    groups(root.children.first().ok_or_else(ambiguous)?, &mut list);
+    let node = list.get(from).ok_or_else(ambiguous)?;
+    let dest = list.get(into).ok_or_else(ambiguous)?;
+    let at = dest.close.ok_or_else(ambiguous)?;
+    let span = block(node, source);
+    if from == 0 || dest.tag.span == root.tag.span || span.contains(&at) {
+        return Err(node.tag.fail("E011", "Нельзя вложить контейнер в себя"));
+    }
+    let body = source.get(span.clone()).ok_or_else(ambiguous)?;
+    let nl = if source.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let pad = indentation(source, dest.tag.span.start).unwrap_or_default();
+    let mut edits = Edits::default();
+    edits.0.push((span, String::new()));
+    edits
+        .0
+        .push((at..at, format!("{nl}{pad}    {body}{nl}{pad}")));
+    let next = edits.apply(source)?;
+    parse(&next)?;
+    Ok(next)
 }

@@ -908,3 +908,90 @@ fn drag_to_numbered_grid_cell_and_undo() -> Result<(), Box<dyn std::error::Error
     assert_eq!(form.layout.first().map(studio_core::Layout::count), Some(3));
     Ok(())
 }
+
+#[test]
+fn canvas_move_resize_and_undo() -> Result<(), Box<dyn std::error::Error>> {
+    let source = r#"Window Demo {
+    Canvas height=240 {
+        Button test "Move me" position=30,40 size=120,44 // keep
+    }
+}"#;
+    let path = std::env::temp_dir().join(format!("rui-canvas-{}.rui", std::process::id()));
+    let mut doc = Document::open(path, source)?;
+    doc.current.draft.selected = Some(0);
+    let mut h = harness(doc);
+    let from = h.get_by_label("Move me").rect().center();
+    drag(&mut h, from, from + vec2(32., 24.));
+    let moved = source.replace("30,40", "62,64");
+    assert_eq!(h.state().doc.current.source, moved);
+    let grip = h.get_by_label("Move me").rect().right_bottom();
+    drag(&mut h, grip, grip + vec2(20., 12.));
+    let resized = moved.replace("120,44", "140,56");
+    assert_eq!(h.state().doc.current.source, resized);
+    let left = h.get_by_label("Move me").rect().left_center();
+    drag(&mut h, left, left + vec2(10., 0.));
+    let narrower = resized
+        .replace("62,64", "72,64")
+        .replace("140,56", "130,56");
+    assert_eq!(h.state().doc.current.source, narrower);
+    h.get_by_label("Отменить").click();
+    h.run();
+    assert_eq!(h.state().doc.current.source, resized);
+    h.get_by_label("Отменить").click();
+    h.run();
+    assert_eq!(h.state().doc.current.source, moved);
+    h.get_by_label("Отменить").click();
+    h.run();
+    assert_eq!(h.state().doc.current.source, source);
+    Ok(())
+}
+
+#[test]
+fn password_is_masked_in_events() -> Result<(), Box<dyn std::error::Error>> {
+    use rui_runtime::{Fields, FormEvent};
+    let source = "Window Demo { PasswordBox pin on_change=edit(event) on_submit=send(event) }";
+    let plan = studio_core::parse(source)?;
+    let key = plan.key(0).ok_or("pin")?;
+    let mut fields = Preview::from_plan(&plan);
+    let mut pending = Pending::default();
+    pending.edit(key.clone(), "private-test-value".into());
+    pending.submit(1, 0, key);
+    let events = pending.dispatch_events(&plan, &mut fields, &mut Anonymous::default());
+    assert_eq!(fields.get("pin"), Some("private-test-value"));
+    assert_eq!(events.len(), 2);
+    assert!(matches!(events.last(), Some((_, FormEvent::Submit(_)))));
+    assert!(!format!("{events:?}").contains("private-test-value"));
+    assert!(studio_core::parse("Window Demo { PasswordBox pin text=\"x\" }").is_err());
+    Ok(())
+}
+
+#[test]
+fn remove_nested_container_and_undo() -> Result<(), Box<dyn std::error::Error>> {
+    let source = "Window Demo { Column { Row { Button go } } }";
+    let path = std::env::temp_dir().join(format!("rui-tree-{}.rui", std::process::id()));
+    let mut h = harness(Document::open(path, source)?);
+    h.get_by_label("Элемент Row").click();
+    h.run();
+    h.get_by_label("Удалить контейнер с содержимым").click();
+    h.run();
+    assert!(h.state().doc.current.draft.plan.children.is_empty());
+    h.get_by_label("Отменить").click();
+    h.run();
+    assert_eq!(h.state().doc.current.source, source);
+    let empty = studio_core::edit_group(source, 0, None)?;
+    assert!(!studio_core::explicit_column(&empty));
+    let added = studio_core::edit_group(&empty, 0, Some(studio_core::Container::Row))?;
+    assert!(added.contains("Row {"));
+    Ok(())
+}
+
+#[test]
+fn move_group_with_contents() -> Result<(), Box<dyn std::error::Error>> {
+    let source = "Window Test { Column { Row { Label a }\n Column { Button b } } }";
+    let moved = studio_core::move_group(source, 1, 2)?;
+    let plan = studio_core::parse(&moved)?;
+    assert_eq!(plan.layout.len(), 1);
+    assert_eq!(plan.children.len(), 2);
+    assert!(studio_core::move_group(&moved, 1, 2).is_err());
+    Ok(())
+}

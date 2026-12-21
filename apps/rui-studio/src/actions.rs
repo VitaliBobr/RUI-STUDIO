@@ -8,7 +8,10 @@ pub enum Action {
     Paste,
     Duplicate,
     Delete,
+    AddGroup(Container),
+    MoveGroup(usize, usize),
     Drop(Drag, Destination),
+    Place(Kind, usize, i16, i16),
     Settings(usize, u8, u8, Option<u16>),
 }
 #[derive(Default)]
@@ -16,6 +19,7 @@ pub struct Tools {
     pub selected: BTreeSet<usize>,
     anchor: Option<usize>,
     pub group: Option<usize>,
+    pub moving: Option<usize>,
     clip: Vec<Node>,
     pub action: Option<Action>,
 }
@@ -99,8 +103,31 @@ impl Tools {
         idx: usize,
         label: &str,
     ) {
-        let r = ui.selectable_label(self.group == Some(idx), text(label, 13., SUB));
-        if r.clicked() {
+        let name = label.trim_start();
+        let depth = (label.len() - name.len()) / 3;
+        let glyph = if name == "Row" { "↔" } else { "↕" };
+        let r = ui
+            .horizontal(|ui| {
+                if depth > 0 {
+                    ui.add_space(depth.min(6) as f32 * 10.);
+                }
+                panels::node_row(ui, (glyph, BLUE), name, self.group == Some(idx), false)
+            })
+            .inner;
+        if r.drag_started() && idx != 0 {
+            self.moving = Some(idx);
+        }
+        if let Some(from) = self.moving
+            && idx != from
+            && r.contains_pointer()
+        {
+            ui.painter()
+                .rect_stroke(r.rect, 3, Stroke::new(2., BLUE), egui::StrokeKind::Inside);
+            if ui.input(|i| i.pointer.primary_released() && !i.key_pressed(egui::Key::Escape)) {
+                self.action = Some(Action::MoveGroup(from, idx));
+            }
+        }
+        if r.clicked() || r.secondary_clicked() {
             self.clear();
             self.group = Some(idx);
             *sel = None;
@@ -116,6 +143,7 @@ impl Tools {
             }
         }
         r.context_menu(|ui| {
+            self.group_menu(ui);
             if ui
                 .add_enabled(!self.clip.is_empty(), egui::Button::new("Вставить внутрь"))
                 .clicked()
@@ -127,6 +155,16 @@ impl Tools {
                 ui.close();
             }
         });
+    }
+    fn group_menu(&mut self, ui: &mut Ui) {
+        for kind in [Container::Row, Container::Column] {
+            if ui.button(format!("Вложить {}", kind.tag())).clicked() {
+                self.action = Some(Action::AddGroup(kind));
+            }
+        }
+        if ui.button("Удалить контейнер с содержимым").clicked() {
+            self.action = Some(Action::Delete);
+        }
     }
     pub fn properties(&mut self, ui: &mut Ui, d: &Draft, index: usize) {
         fn find(items: &[studio_core::Layout], count: &mut usize) -> Option<(Container, u8, u8)> {
@@ -156,20 +194,26 @@ impl Tools {
         } else {
             return;
         };
-        title(ui, "Контейнер");
+        title(ui, "Свойства");
+        self.group_menu(ui);
         ui.label(text(kind.tag(), 16., BLUE));
         let mut dim = match kind {
             Container::Grid(n) => Some(u16::from(n)),
             Container::ScrollArea(h) => Some(h),
+            Container::Canvas(_, h) if h > 0 => Some(h),
             _ => None,
         };
         let old = (gap, pad, dim);
-        ui.add(egui::Slider::new(&mut gap, 0..=96).text("Интервал"));
+        if !matches!(kind, Container::Canvas(..)) {
+            ui.add(egui::Slider::new(&mut gap, 0..=96).text("Интервал"));
+        }
         ui.add(egui::Slider::new(&mut pad, 0..=96).text("Отступ"));
         if let Some(v) = &mut dim {
             if matches!(kind, Container::Grid(_)) {
                 ui.add(egui::Slider::new(v, 1..=12).text("Столбцы"));
                 ui.label("Тяните элементы на пронумерованные ячейки. Grid заполняется слева направо, по строкам, без пустых мест.");
+            } else if matches!(kind, Container::Canvas(..)) {
+                ui.add(egui::Slider::new(v, 1..=8192).text("Высота"));
             } else {
                 ui.add(egui::Slider::new(v, 32..=2048).text("Высота"));
             }
@@ -214,6 +258,15 @@ impl Studio {
         let empty = BTreeSet::new();
         let group = tools.group;
         let result = match op {
+            Action::MoveGroup(from, into) => {
+                studio_core::move_group(source, from, into).map(|s| (s, None))
+            }
+            Action::AddGroup(kind) => {
+                studio_core::edit_group(source, group.unwrap_or(0), Some(kind)).map(|s| (s, None))
+            }
+            Action::Delete if group.is_some() => {
+                studio_core::edit_group(source, group.unwrap_or(0), None).map(|s| (s, None))
+            }
             Action::Copy => {
                 tools.clip = copies();
                 self.status = format!("Скопировано элементов · {}", tools.clip.len());
@@ -227,6 +280,20 @@ impl Studio {
                     selection = BTreeSet::from([i]);
                 }
                 studio_core::transfer(source, &selection, &[], Some(dest))
+            }
+            Action::Place(kind, container, x, y) => {
+                let mut next = d.clone();
+                next.add(kind);
+                let Some(node) = next.plan.children.get_mut(d.plan.children.len()) else {
+                    return;
+                };
+                node.canvas = true;
+                node.x = x;
+                node.y = y;
+                node.fill = false;
+                let dest = Destination::Inside(container);
+                let copies = std::slice::from_ref(node);
+                studio_core::transfer(source, &empty, copies, Some(dest))
             }
             Action::Drop(Drag::Palette(kind), dest) => {
                 let mut next = d.clone();

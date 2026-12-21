@@ -208,3 +208,46 @@ fn grid_drop_lands_at_requested_row_major_position() -> Result<(), Box<dyn std::
     );
     Ok(())
 }
+
+#[test]
+fn canvas_profile_and_lossless_geometry() -> Result<(), Box<dyn std::error::Error>> {
+    let source = include_str!("../../../docs/tutorial/Tools.rui");
+    rui_compiler::check_methods(source, include_str!("../../../docs/tutorial/Tools.rs"))?;
+    let mut plan = parse(source)?;
+    assert_eq!(plan.size, Some((640, 360)));
+    assert_eq!(parse(&format_plan(&plan))?, plan);
+    assert!(generate(source)?.contains("Container::Canvas"));
+    let button = plan.children.first_mut().ok_or("missing button")?;
+    assert_eq!((button.x, button.y), (20, 20));
+    assert_eq!(button.background, Some(0x007ACC));
+    button.x = -12;
+    button.height = Some(50);
+    let updated = rui_compiler::patch(source, &plan, Some(0))?;
+    let moved = source.replace("20, 20", "-12, 20");
+    let expected = moved.replace("148, 44", "148, 50");
+    assert_eq!(updated, expected);
+    Ok(())
+}
+
+#[test]
+fn canvas_grouping_preserves_handlers() -> Result<(), rui_compiler::Diagnostic> {
+    use rui_compiler::regroup;
+    use rui_model::Container;
+    let source = "Window Demo {\n Column {\n Button a -> act // keep\n Label b\n }\n}";
+    let grouped = regroup(source, 0, Some(Container::Canvas(0, 240)), 2)?;
+    assert!(grouped.contains("x=8 y=8 -> act // keep"));
+    assert!(grouped.contains("Label b x=8 y=52"));
+    let restored = regroup(&grouped, 1, None, 1)?;
+    assert_eq!(parse(&restored)?, parse(source)?);
+    assert!(restored.contains("// keep"));
+    Ok(())
+}
+
+#[test]
+fn appearance_roundtrip() -> Result<(), rui_compiler::Diagnostic> {
+    let source = "Window Demo { Button go enabled=false visible=false font_size=21 color=#FFFFFF }";
+    let plan = parse(source)?;
+    assert_eq!(parse(&format_plan(&plan))?, plan);
+    assert!(generate(source)?.contains("enabled:false"));
+    Ok(())
+}

@@ -22,6 +22,7 @@ pub struct Painted {
     pub open_method: Option<usize>,
     /// Visible drop cells, deepest first when hit-testing a nested Grid.
     pub grid_cells: Vec<GridCell>,
+    pub canvases: Vec<(usize, Rect)>,
 }
 
 #[derive(Clone, Copy)]
@@ -35,6 +36,8 @@ pub struct GridCell {
 }
 
 struct LayoutState {
+    canvases: Vec<(usize, Rect)>,
+    canvas_height: f32,
     next_container: usize,
     design: bool,
     grid_cells: Vec<GridCell>,
@@ -56,6 +59,8 @@ pub fn column(
 ) -> Painted {
     let mut result = Painted::default();
     let mut layout_state = LayoutState {
+        canvases: vec![],
+        canvas_height: plan.size.map_or(260., |(_, h)| f32::from(h)),
         next_container: 1,
         design: matches!(mode, Mode::Design(_)),
         grid_cells: vec![],
@@ -74,7 +79,26 @@ pub fn column(
             let Some(n) = plan.children.get(index) else {
                 return;
             };
+            if mode == Mode::Live && !n.visible {
+                return;
+            }
+            let mut child;
+            let ui = if n.canvas {
+                let area = ui.max_rect();
+                let offset = vec2(f32::from(n.x), f32::from(n.y));
+                let free = (area.size() - offset).max(vec2(1., 1.));
+                let width = n.width.map_or(free.x, f32::from);
+                let height = n.height.map_or(free.y, f32::from);
+                let rect = Rect::from_min_size(area.min + offset, vec2(width, height));
+                child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+                child.set_clip_rect(rect.intersect(ui.clip_rect()));
+                &mut child
+            } else {
+                ui
+            };
             let full = ui.available_width().max(1.);
+            let fill = n.fill || n.width.is_some();
+            let height = |default| n.height.map_or(default, f32::from);
             let Some(key) = plan.key(index) else {
                 return;
             };
@@ -85,213 +109,228 @@ pub fn column(
                 .or_else(|| anonymous.get(&key))
                 .unwrap_or(&n.text);
             let response = ui
-                .push_id(&key, |ui| match n.kind {
-                    Kind::Image => picture(ui, current, full, n.fill),
-                    Kind::ComboBox | Kind::RadioButton => {
-                        let mut v = n
-                            .name
-                            .as_deref()
-                            .and_then(|id| fields.value(id))
-                            .or_else(|| anonymous.value(&key))
-                            .unwrap_or(n.value);
-                        let old = v;
-                        let mut options = |ui: &mut Ui| {
-                            for (i, label) in current.split('|').take(101).enumerate() {
-                                if n.kind == Kind::ComboBox {
-                                    ui.selectable_value(&mut v, i as u8, label);
-                                } else {
-                                    ui.radio_value(&mut v, i as u8, label);
-                                }
-                            }
-                        };
-                        let label = current.split('|').nth(usize::from(old)).unwrap_or_default();
-                        let r = if n.kind == Kind::ComboBox {
-                            egui::ComboBox::from_id_salt("choice")
-                                .width(if n.fill { full } else { full.min(172.) })
-                                .selected_text(label)
-                                .show_ui(ui, options)
-                                .response
-                                .accessible_name(n.name.as_deref().unwrap_or("Список"))
-                        } else {
-                            ui.horizontal_wrapped(&mut options).response
-                        };
-                        if mode == Mode::Live && v != old {
-                            events.change(key.clone(), v);
-                        }
-                        r
+                .push_id(&key, |ui| {
+                    if !n.enabled && mode == Mode::Live {
+                        ui.disable();
                     }
-                    Kind::Checkbox | Kind::Slider | Kind::ProgressBar => {
-                        let mut v = n
-                            .name
-                            .as_deref()
-                            .and_then(|name| fields.value(name))
-                            .or_else(|| anonymous.value(&key))
-                            .unwrap_or(n.value);
-                        let r = if n.kind == Kind::Checkbox {
-                            let mut checked = v != 0;
-                            let w = egui::Checkbox::new(&mut checked, current);
-                            let resp = if n.fill {
-                                ui.add_sized([full, 32.], w)
-                            } else {
-                                ui.add(w)
-                            };
-                            v = u8::from(checked);
-                            resp
-                        } else if n.kind == Kind::Slider {
-                            ui.spacing_mut().slider_width = if n.fill {
-                                (full - 140.).max(40.)
-                            } else {
-                                full.min(150.)
-                            };
-                            ui.add(
-                                egui::Slider::new(&mut v, 0..=100)
-                                    .text(if current.is_empty() {
-                                        "Уровень"
+                    match n.kind {
+                        Kind::Image => picture(ui, current, full, fill),
+                        Kind::ComboBox | Kind::RadioButton => {
+                            let mut v = n
+                                .name
+                                .as_deref()
+                                .and_then(|id| fields.value(id))
+                                .or_else(|| anonymous.value(&key))
+                                .unwrap_or(n.value);
+                            let old = v;
+                            let mut options = |ui: &mut Ui| {
+                                for (i, label) in current.split('|').take(101).enumerate() {
+                                    if n.kind == Kind::ComboBox {
+                                        ui.selectable_value(&mut v, i as u8, label);
                                     } else {
-                                        current
-                                    })
-                                    .show_value(true),
-                            )
-                        } else {
-                            let bar = egui::ProgressBar::new(f32::from(v) / 100.)
-                                .desired_width(if n.fill { full } else { full.min(190.) })
-                                .desired_height(22.);
-                            ui.add(if current.is_empty() {
-                                bar.show_percentage()
-                            } else {
-                                bar.text(current)
-                            })
-                        };
-                        if mode == Mode::Live && r.changed() {
-                            events.change(key.clone(), v);
-                        }
-                        r
-                    }
-                    Kind::Label => {
-                        let label =
-                            egui::Label::new(RichText::new(current).size(16.).color(INK)).wrap();
-                        if n.fill {
-                            ui.add_sized([full, 22.], label)
-                        } else {
-                            ui.add(label)
-                        }
-                    }
-                    Kind::Button => {
-                        let btn = egui::Button::new(
-                            RichText::new(current).size(15.).color(Color32::WHITE),
-                        )
-                        .fill(BLUE)
-                        .stroke(Stroke::NONE)
-                        .corner_radius(6)
-                        .min_size(vec2(if n.fill { full } else { 0. }, 36.));
-                        ui.spacing_mut().button_padding = vec2(16., 6.);
-                        let r = ui.add(btn);
-                        let r = if current.trim().is_empty() {
-                            r.accessible_name(n.name.as_deref().unwrap_or("Кнопка"))
-                        } else {
-                            r
-                        };
-                        if mode == Mode::Live && r.clicked() {
-                            let max_dist =
-                                ui.ctx().options(|opts| opts.input_options.max_click_dist);
-                            let mut activations = ui.input(|input| {
-                                let mut down = None;
-                                let mut clicks = Vec::new();
-                                for event in &input.raw.events {
-                                    if let egui::Event::PointerButton {
-                                        pos,
-                                        button: egui::PointerButton::Primary,
-                                        pressed,
-                                        modifiers,
-                                    } = event
-                                    {
-                                        if *pressed {
-                                            down = r.interact_rect.contains(*pos).then_some(*pos);
-                                        } else if let Some(start) = down.take()
-                                            && r.interact_rect.contains(*pos)
-                                            && start.distance(*pos) <= max_dist
-                                        {
-                                            clicks.push((Some([pos.x, pos.y]), *modifiers));
-                                        }
+                                        ui.radio_value(&mut v, i as u8, label);
                                     }
                                 }
-                                clicks
+                            };
+                            let label = current.split('|').nth(usize::from(old)).unwrap_or_default();
+                            let r = if n.kind == Kind::ComboBox {
+                                egui::ComboBox::from_id_salt("choice")
+                                    .width(if fill { full } else { full.min(172.) })
+                                    .selected_text(label)
+                                    .show_ui(ui, options)
+                                    .response
+                                    .accessible_name(n.name.as_deref().unwrap_or("Список"))
+                            } else {
+                                ui.horizontal_wrapped(&mut options).response
+                            };
+                            if mode == Mode::Live && v != old {
+                                events.change(key.clone(), v);
+                            }
+                            r
+                        }
+                        Kind::Checkbox | Kind::Slider | Kind::ProgressBar => {
+                            let mut v = n
+                                .name
+                                .as_deref()
+                                .and_then(|name| fields.value(name))
+                                .or_else(|| anonymous.value(&key))
+                                .unwrap_or(n.value);
+                            let r = if n.kind == Kind::Checkbox {
+                                let mut checked = v != 0;
+                                let w = egui::Checkbox::new(&mut checked, current);
+                                let resp = if fill {
+                                    ui.add_sized([full, height(32.)], w)
+                                } else {
+                                    ui.add(w)
+                                };
+                                v = u8::from(checked);
+                                resp
+                            } else if n.kind == Kind::Slider {
+                                ui.spacing_mut().slider_width = if fill {
+                                    (full - 140.).max(40.)
+                                } else {
+                                    full.min(150.)
+                                };
+                                ui.add(
+                                    egui::Slider::new(&mut v, 0..=100)
+                                        .text(if current.is_empty() {
+                                            "Уровень"
+                                        } else {
+                                            current
+                                        })
+                                        .show_value(true),
+                                )
+                            } else {
+                                let bar = egui::ProgressBar::new(f32::from(v) / 100.)
+                                    .desired_width(if fill { full } else { full.min(190.) })
+                                    .desired_height(height(22.));
+                                ui.add(if current.is_empty() {
+                                    bar.show_percentage()
+                                } else {
+                                    bar.text(current)
+                                })
+                            };
+                            if mode == Mode::Live && r.changed() {
+                                events.change(key.clone(), v);
+                            }
+                            r
+                        }
+                        Kind::Label => {
+                            let color = n.color.map_or(INK, rgb);
+                            let text = RichText::new(current).size(n.font_size.map_or(16., f32::from)).color(color);
+                            let label = egui::Label::new(text).wrap();
+                            if fill {
+                                ui.add_sized([full, height(22.)], label)
+                            } else {
+                                ui.add(label)
+                            }
+                        }
+                        Kind::Button => {
+                            let color = n.color.map_or(Color32::WHITE, rgb);
+                            let text = RichText::new(current).size(n.font_size.map_or(15., f32::from)).color(color);
+                            let btn = egui::Button::new(text)
+                                .fill(n.background.map_or(BLUE, rgb))
+                                .stroke(Stroke::NONE)
+                                .corner_radius(n.radius.unwrap_or(6))
+                                .min_size(vec2(if fill { full } else { 0. }, height(36.)));
+                            ui.spacing_mut().button_padding = vec2(16., 6.);
+                            let r = ui.add(btn);
+                            let r = if current.trim().is_empty() {
+                                r.accessible_name(n.name.as_deref().unwrap_or("Кнопка"))
+                            } else {
+                                r
+                            };
+                            if mode == Mode::Live && r.clicked() {
+                                let max_dist =
+                                    ui.ctx().options(|opts| opts.input_options.max_click_dist);
+                                let mut activations = ui.input(|input| {
+                                    let mut down = None;
+                                    let mut clicks = Vec::new();
+                                    for event in &input.raw.events {
+                                        if let egui::Event::PointerButton {
+                                            pos,
+                                            button: egui::PointerButton::Primary,
+                                            pressed,
+                                            modifiers,
+                                        } = event
+                                        {
+                                            if *pressed {
+                                                down = r.interact_rect.contains(*pos).then_some(*pos);
+                                            } else if let Some(start) = down.take()
+                                                && r.interact_rect.contains(*pos)
+                                                && start.distance(*pos) <= max_dist
+                                            {
+                                                clicks.push((Some([pos.x, pos.y]), *modifiers));
+                                            }
+                                        }
+                                    }
+                                    clicks
+                                });
+                                if activations.is_empty() {
+                                    activations.push((
+                                        r.interact_pointer_pos().map(|p| [p.x, p.y]),
+                                        ui.input(|i| i.modifiers),
+                                    ));
+                                }
+                                for (input, (pos, m)) in (0u64..).zip(activations) {
+                                    use rui_runtime::{ClickEvent, Device, Modifiers, PointerButton};
+                                    let (time, touch) = ui.input(|i| {
+                                        (
+                                            i.time,
+                                            i.raw
+                                                .events
+                                                .iter()
+                                                .any(|e| matches!(e, egui::Event::Touch { .. })),
+                                        )
+                                    });
+                                    events.activate(ClickEvent {
+                                        sender: key.clone(),
+                                        frame: ui.ctx().cumulative_frame_nr(),
+                                        input,
+                                        time,
+                                        device: if pos.is_none() {
+                                            Device::Keyboard
+                                        } else if touch {
+                                            Device::Touch
+                                        } else {
+                                            Device::Pointer
+                                        },
+                                        position: pos,
+                                        button: pos.map(|_| PointerButton::Primary),
+                                        modifiers: Modifiers {
+                                            shift: m.shift,
+                                            alt: m.alt,
+                                            ctrl: m.ctrl,
+                                            command: m.command,
+                                        },
+                                    });
+                                }
+                            }
+                            r
+                        }
+                        Kind::TextBox | Kind::PasswordBox => {
+                            let mut text = current.to_owned();
+                            let w = if fill { full } else { full.min(190.) };
+                            let edit_id = ui.make_persistent_id("text_box");
+                            let submit = mode == Mode::Live && n.on_submit.is_some()
+                                && ui.memory(|m| m.has_focus(edit_id))
+                                && ui.input(|input| input.raw.events.iter().any(|e| matches!(e,
+                                    egui::Event::Key { key: egui::Key::Enter, pressed: true, repeat: false, modifiers, .. }
+                                    if modifiers.is_none()
+                                )));
+                            let edit = egui::TextEdit::singleline(&mut text)
+                                .password(n.kind == Kind::PasswordBox)
+                                .id(edit_id)
+                                .hint_text(n.placeholder.clone())
+                                .font(egui::FontId::proportional(16.))
+                                .margin(egui::Margin::symmetric(10, 8))
+                                .desired_width(w)
+                                .interactive(mode == Mode::Live);
+                            let r = ui.add(edit).accessible_name(if n.placeholder.is_empty() {
+                                n.name.as_deref().unwrap_or("Ввод")
+                            } else {
+                                &n.placeholder
                             });
-                            if activations.is_empty() {
-                                activations.push((
-                                    r.interact_pointer_pos().map(|p| [p.x, p.y]),
-                                    ui.input(|i| i.modifiers),
-                                ));
+                            if mode == Mode::Live && r.changed() {
+                                events.edit(key.clone(), text);
                             }
-                            for (input, (pos, m)) in (0u64..).zip(activations) {
-                                use rui_runtime::{ClickEvent, Device, Modifiers, PointerButton};
-                                let (time, touch) = ui.input(|i| {
-                                    (
-                                        i.time,
-                                        i.raw
-                                            .events
-                                            .iter()
-                                            .any(|e| matches!(e, egui::Event::Touch { .. })),
-                                    )
-                                });
-                                events.activate(ClickEvent {
-                                    sender: key.clone(),
-                                    frame: ui.ctx().cumulative_frame_nr(),
-                                    input,
-                                    time,
-                                    device: if pos.is_none() {
-                                        Device::Keyboard
-                                    } else if touch {
-                                        Device::Touch
-                                    } else {
-                                        Device::Pointer
-                                    },
-                                    position: pos,
-                                    button: pos.map(|_| PointerButton::Primary),
-                                    modifiers: Modifiers {
-                                        shift: m.shift,
-                                        alt: m.alt,
-                                        ctrl: m.ctrl,
-                                        command: m.command,
-                                    },
-                                });
+                            if submit && r.lost_focus() {
+                                events.submit(ui.ctx().cumulative_frame_nr(), 0, key.clone());
                             }
+                            r
                         }
-                        r
-                    }
-                    Kind::TextBox => {
-                        let mut text = current.to_owned();
-                        let w = if n.fill { full } else { full.min(190.) };
-                        let edit_id = ui.make_persistent_id("text_box");
-                        let submit = mode == Mode::Live && n.on_submit.is_some()
-                            && ui.memory(|m| m.has_focus(edit_id))
-                            && ui.input(|input| input.raw.events.iter().any(|e| matches!(e,
-                                egui::Event::Key { key: egui::Key::Enter, pressed: true, repeat: false, modifiers, .. }
-                                if modifiers.is_none()
-                            )));
-                        let edit = egui::TextEdit::singleline(&mut text)
-                            .id(edit_id)
-                            .hint_text(n.placeholder.clone())
-                            .font(egui::FontId::proportional(16.))
-                            .margin(egui::Margin::symmetric(10, 8))
-                            .desired_width(w)
-                            .interactive(mode == Mode::Live);
-                        let r = ui.add(edit).accessible_name(if n.placeholder.is_empty() {
-                            n.name.as_deref().unwrap_or("Ввод")
-                        } else {
-                            &n.placeholder
-                        });
-                        if mode == Mode::Live && r.changed() {
-                            events.edit(key.clone(), text);
-                        }
-                        if submit && r.lost_focus() {
-                            events.submit(ui.ctx().cumulative_frame_nr(), 0, key.clone());
-                        }
-                        r
                     }
                 })
                 .inner;
-            let rect = response.rect;
+            let mut rect = response.rect;
+            if n.canvas {
+                if n.width.is_some() || n.fill {
+                    rect.set_width(full);
+                }
+                if let Some(h) = n.height {
+                    rect.set_height(f32::from(h));
+                }
+            }
             result.bounds.push((key.clone(), rect));
             if let Mode::Design(selected) = mode {
                 let mut hit_rect = rect;
@@ -304,7 +343,7 @@ pub fn column(
                     )
                     .on_hover_and_drag_cursor(egui::CursorIcon::Grab);
                 result.hits.push(hit.clone());
-                if hit.drag_started() {
+                if hit.drag_started() && !n.canvas {
                     result.drag = Some(index);
                 }
                 if n.kind == Kind::Button && (hit.double_clicked() || response.double_clicked()) {
@@ -329,11 +368,17 @@ pub fn column(
             }
         });
     });
+    result.canvases = layout_state.canvases;
     result.grid_cells = layout_state.grid_cells;
     if !events.is_empty() {
         ui.ctx().request_repaint();
     }
     result
+}
+
+fn rgb(value: u32) -> Color32 {
+    let [_, r, g, b] = value.to_be_bytes();
+    Color32::from_rgb(r, g, b)
 }
 
 fn layout(ui: &mut Ui, items: &[Layout], state: &mut LayoutState, leaf: &mut dyn FnMut(&mut Ui)) {
@@ -355,6 +400,33 @@ fn layout(ui: &mut Ui, items: &[Layout], state: &mut LayoutState, leaf: &mut dyn
             egui::Frame::new().inner_margin(margin).show(ui, |ui| {
                 ui.spacing_mut().item_spacing = vec2(f32::from(*gap), f32::from(*gap));
                 match kind {
+                    Container::Canvas(w, h) => {
+                        let width = if *w == 0 {
+                            ui.available_width()
+                        } else {
+                            f32::from(*w)
+                        };
+                        let height = if *h == 0 {
+                            state.canvas_height
+                        } else {
+                            f32::from(*h)
+                        };
+                        let (_, rect) = ui.allocate_space(vec2(width.max(1.), height));
+                        if state.design {
+                            state.canvases.push((container, rect));
+                            ui.painter().rect_stroke(
+                                rect,
+                                0,
+                                Stroke::new(1., BORDER),
+                                StrokeKind::Inside,
+                            );
+                        }
+                        let mut surface = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+                        surface.set_clip_rect(rect.intersect(ui.clip_rect()));
+                        for _ in items {
+                            leaf(&mut surface);
+                        }
+                    }
                     Container::Column => layout(ui, items, state, leaf),
                     Container::ScrollArea(height) => {
                         egui::ScrollArea::vertical()

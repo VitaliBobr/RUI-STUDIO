@@ -12,10 +12,13 @@ impl Studio {
                 );
             }
         }
-        let w = (area.width() - 40.).clamp(160., 414.);
+        let w = match self.doc.current.draft.plan.size {
+            Some((width, _)) => f32::from(width) + 2.,
+            None => (area.width() - 40.).clamp(160., 414.),
+        };
         let left = ((area.width() - w) * 0.5).max(0.);
         let top = ((area.height() - 330.) * 0.36).clamp(26., 128.);
-        egui::ScrollArea::vertical()
+        egui::ScrollArea::both()
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.add_space(top);
@@ -58,6 +61,9 @@ impl Studio {
                                     &mut self.pending,
                                     mode,
                                 );
+                                if self.tab == Tab::Design && self.doc.current.valid() {
+                                    edit_canvas(ui, &mut self.doc.current.draft, &out.hits);
+                                }
                                 if let Some(index) = out.drag {
                                     self.drag = Some(Drag::Existing(index));
                                 }
@@ -68,7 +74,24 @@ impl Studio {
                                     let r = ui.min_rect().intersect(ui.clip_rect());
                                     let items: Vec<_> =
                                         out.hits.iter().map(|hit| hit.interact_rect).collect();
-                                    if !grid_drop_target(
+                                    if let Some(Drag::Palette(kind)) = self.drag
+                                        && let Some(pos) = ui.input(|i| i.pointer.interact_pos())
+                                        && r.contains(pos)
+                                        && let Some((id, rect)) =
+                                            out.canvases.iter().find(|(_, rect)| rect.contains(pos))
+                                    {
+                                        ui.painter().circle_filled(pos, 4., BLUE);
+                                        if ui.input(|i| i.pointer.primary_released()) {
+                                            let at = pos - rect.min;
+                                            self.tools.action = Some(actions::Action::Place(
+                                                kind,
+                                                *id,
+                                                at.x.round() as i16,
+                                                at.y.round() as i16,
+                                            ));
+                                            self.drag = None;
+                                        }
+                                    } else if !grid_drop_target(
                                         ui,
                                         &mut self.tools,
                                         &mut self.drag,
@@ -244,5 +267,119 @@ pub(super) fn drop_target(
     if ui.input(|i| i.pointer.primary_released()) {
         tools.action = Some(actions::Action::Drop(action, target));
         *drag = None;
+    }
+}
+
+fn edit_canvas(ui: &Ui, draft: &mut Draft, hits: &[egui::Response]) {
+    for (i, (node, hit)) in draft.plan.children.iter_mut().zip(hits).enumerate() {
+        if !node.canvas {
+            continue;
+        }
+        let rect = hit.rect;
+        if hit.drag_started() {
+            draft.selected = Some(i);
+        }
+        if draft.selected != Some(i) {
+            continue;
+        }
+        let mut response = hit.clone();
+        let mut axis = vec2(0., 0.);
+        for x in -1..=1 {
+            for y in -1..=1 {
+                if x == 0 && y == 0 {
+                    continue;
+                }
+                let dir = vec2(x as f32, y as f32);
+                let center = rect.center() + rect.size() * dir * 0.5;
+                let grip = Rect::from_center_size(center, vec2(10., 10.));
+                let cursor = match (x, y) {
+                    (0, _) => egui::CursorIcon::ResizeVertical,
+                    (_, 0) => egui::CursorIcon::ResizeHorizontal,
+                    _ if x == y => egui::CursorIcon::ResizeNwSe,
+                    _ => egui::CursorIcon::ResizeNeSw,
+                };
+                let handle = ui
+                    .interact(grip, hit.id.with(("resize", x, y)), egui::Sense::drag())
+                    .on_hover_and_drag_cursor(cursor)
+                    .accessible_name("Изменить размер Canvas");
+                ui.painter().rect_filled(grip, 2, BLUE);
+                if handle.dragged() || handle.drag_stopped() {
+                    response = handle;
+                    axis = dir;
+                }
+            }
+        }
+        let id = response.id.with("origin");
+        if response.drag_started()
+            && let Some(start) = ui.input(|input| input.pointer.press_origin())
+        {
+            ui.ctx().data_mut(|data| data.insert_temp(id, start));
+        }
+        let stop = response.drag_stopped();
+        if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
+            ui.ctx().data_mut(|data| data.remove::<egui::Pos2>(id));
+            continue;
+        }
+        if !(response.dragged() || stop) {
+            continue;
+        }
+        let Some(start) = ui.ctx().data_mut(|data| data.get_temp::<egui::Pos2>(id)) else {
+            continue;
+        };
+        let Some(pos) = ui.input(|input| input.pointer.interact_pos()) else {
+            continue;
+        };
+        let mut delta = pos - start;
+        let origin = vec2(f32::from(node.x), f32::from(node.y));
+        if ui.input(|input| input.modifiers.shift) {
+            let anchor = origin + rect.size() * axis.max(vec2(0., 0.));
+            let snap = |p: f32| (p / 8.).round() * 8.;
+            delta.x = snap(anchor.x + delta.x) - anchor.x;
+            delta.y = snap(anchor.y + delta.y) - anchor.y;
+        }
+        let mut target = rect.translate(delta);
+        if axis != vec2(0., 0.) {
+            let size = (rect.size() + delta * axis).clamp(vec2(24., 16.), vec2(8192., 8192.));
+            let shift = (size - rect.size()) * axis.min(vec2(0., 0.));
+            target = Rect::from_min_size(rect.min + shift, size);
+            if stop && axis.x != 0. {
+                node.width = Some(size.x.round() as u16);
+                node.fill = false;
+            }
+            if stop && axis.y != 0. {
+                node.height = Some(size.y.round() as u16);
+            }
+        }
+        if stop {
+            let at = origin + (target.min - rect.min);
+            node.x = at.x.round() as i16;
+            node.y = at.y.round() as i16;
+        }
+        let guide = Stroke::new(1., BLUE.gamma_multiply(0.6));
+        for other in hits {
+            if other.id == hit.id {
+                continue;
+            }
+            let span = other.rect.union(target);
+            for x in [target.left(), target.center().x, target.right()] {
+                let xs = [other.rect.left(), other.rect.center().x, other.rect.right()];
+                if xs.iter().any(|v| (x - v).abs() < 1.) {
+                    ui.painter().vline(x, span.y_range(), guide);
+                }
+            }
+            for y in [target.top(), target.center().y, target.bottom()] {
+                let ys = [other.rect.top(), other.rect.center().y, other.rect.bottom()];
+                if ys.iter().any(|v| (y - v).abs() < 1.) {
+                    ui.painter().hline(span.x_range(), y, guide);
+                }
+            }
+        }
+        let stroke = Stroke::new(2., BLUE);
+        ui.painter()
+            .rect_stroke(target, 2, stroke, egui::StrokeKind::Inside);
+        if stop {
+            ui.ctx().data_mut(|data| data.remove::<egui::Pos2>(id));
+            ui.ctx().request_repaint();
+        }
     }
 }

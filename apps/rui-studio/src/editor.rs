@@ -6,62 +6,41 @@ use studio_core::completion;
 const BACK: C = C::from_rgb(24, 33, 52);
 const BASE: C = C::from_rgb(220, 229, 250);
 const LINE: C = C::from_rgb(129, 147, 178);
-fn colorize(ui: &Ui, buf: &dyn TextBuffer, _width: f32) -> Arc<egui::Galley> {
+fn colorize(ui: &Ui, buf: &dyn TextBuffer, rust: bool) -> Arc<egui::Galley> {
+    use completion::Highlight;
+    let source = buf.as_str();
     let mut job = LayoutJob::default();
-    let mut rest = buf.as_str();
-    while let Some(c) = rest.chars().next() {
-        let (n, c) = if rest.starts_with("//") {
-            (
-                rest.find('\n').unwrap_or(rest.len()),
-                C::from_rgb(141, 161, 188),
-            )
-        } else if c == '"' {
-            let mut esc = false;
-            let mut end = rest.len();
-            for (i, c) in rest.char_indices().skip(1) {
-                if c == '\n' {
-                    end = i;
-                    break;
-                }
-                if c == '"' && !esc {
-                    end = i + 1;
-                    break;
-                }
-                esc = !esc && c == '\\';
-            }
-            (end, C::from_rgb(137, 226, 194))
-        } else if c.is_alphanumeric() || c == '_' {
-            let end = rest
-                .find(|ch: char| !ch.is_alphanumeric() && ch != '_')
-                .unwrap_or(rest.len());
-            let token = rest.get(..end).unwrap_or_default();
-            let color = match token {
-                "Checkbox" | "Slider" | "ProgressBar" | "Image" | "ComboBox" | "RadioButton"
-                | "Window" | "Label" | "Column" | "TextBox" | "Button" | "Form" | "Self"
-                | "State" => C::from_rgb(135, 193, 255),
-                "impl" | "pub" | "mut" | "if" | "else" | "use" | "fn" | "let" | "self"
-                | "struct" | "return" | "true" | "false" => C::from_rgb(208, 169, 255),
-                "fill" | "auto" => C::from_rgb(255, 201, 132),
-                _ if c.is_numeric() => C::from_rgb(255, 201, 132),
-                _ => BASE,
-            };
-            (end, color)
-        } else {
-            (c.len_utf8(), BASE)
+    let mut append = |part: &str, color| {
+        if !part.is_empty() {
+            job.append(
+                part,
+                0.,
+                TextFormat {
+                    font_id: FontId::monospace(14.),
+                    color,
+                    line_height: Some(21.),
+                    ..Default::default()
+                },
+            );
+        }
+    };
+    let mut end = 0;
+    for (range, style) in completion::highlights(source, rust) {
+        let color = match style {
+            Highlight::Comment => C::from_rgb(141, 161, 188),
+            Highlight::String => C::from_rgb(137, 226, 194),
+            Highlight::Value => C::from_rgb(255, 201, 132),
+            Highlight::Keyword => C::from_rgb(208, 169, 255),
+            Highlight::Type => C::from_rgb(135, 193, 255),
+            Highlight::Property => C::from_rgb(114, 215, 237),
+            Highlight::Event => C::from_rgb(255, 160, 186),
         };
-        let (token, tail) = rest.split_at(n);
-        job.append(
-            token,
-            0.,
-            TextFormat {
-                font_id: FontId::monospace(14.),
-                color: c,
-                line_height: Some(21.),
-                ..Default::default()
-            },
-        );
-        rest = tail;
+        append(source.get(end..range.start).unwrap_or_default(), BASE);
+        end = range.end;
+        append(source.get(range).unwrap_or_default(), color);
     }
+    append(source.get(end..).unwrap_or_default(), BASE);
+    debug_assert_eq!(job.text, source);
     ui.fonts_mut(|f| f.layout_job(job))
 }
 
@@ -391,7 +370,7 @@ impl Studio {
                 }
             });
             if let Some(path) = analyzer_path {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     if let Some(analyzer) = &self.analyzer {
                         ui.label(text(analyzer.badge(), 13., LINE));
                         if ui.link("Отключить").clicked() {
@@ -511,7 +490,7 @@ impl Studio {
                         .desired_rows((h / 18.).max(4.) as usize)
                         .desired_width((w - 74.).max(60.))
                         .char_limit(262144)
-                        .layouter(&mut colorize)
+                        .layouter(&mut |ui, buf, _| colorize(ui, buf, rust))
                         .show(ui);
                     if popup_click {
                         ui.ctx().options_mut(|o| {

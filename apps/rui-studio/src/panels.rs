@@ -3,6 +3,7 @@ use super::*;
 fn icon(kind: Kind) -> (&'static str, C) {
     match kind {
         Kind::Label => ("T", C::from_rgb(112, 69, 199)),
+        Kind::PasswordBox => ("*", BLUE),
         Kind::TextBox => ("I", C::from_rgb(10, 131, 116)),
         Kind::Checkbox => ("C", BLUE),
         Kind::Slider => ("S", BLUE),
@@ -14,12 +15,22 @@ fn icon(kind: Kind) -> (&'static str, C) {
     }
 }
 fn row(ui: &mut Ui, kind: Kind, label: &str, chosen: bool, plus: bool) -> egui::Response {
+    node_row(ui, icon(kind), label, chosen, plus)
+}
+
+pub(super) fn node_row(
+    ui: &mut Ui,
+    icon: (&str, C),
+    label: &str,
+    chosen: bool,
+    plus: bool,
+) -> egui::Response {
     let (r, response) = ui.allocate_exact_size(
         vec2(ui.available_width(), 28.),
         egui::Sense::click_and_drag(),
     );
     let p = ui.painter();
-    let (glyph, color) = icon(kind);
+    let (glyph, color) = icon;
     let start = r.left_center() + vec2(18., 0.);
     p.rect_filled(
         r,
@@ -75,6 +86,7 @@ fn row(ui: &mut Ui, kind: Kind, label: &str, chosen: bool, plus: bool) -> egui::
 
 pub(super) fn tree(
     ui: &mut Ui,
+    explicit: bool,
     d: &mut Draft,
     drag: &mut Option<Drag>,
     method: &mut Option<usize>,
@@ -93,10 +105,17 @@ pub(super) fn tree(
         tools.clear();
         d.selected = None;
     }
-    tools.header(ui, &mut d.selected, drag, 0, "   Column");
+    if explicit {
+        tools.header(ui, &mut d.selected, drag, 0, "Column");
+    }
     let mut headers = vec![];
     let mut depths = vec![];
-    outline_rows(&d.plan.layout, 0, &mut headers, &mut depths);
+    outline_rows(
+        &d.plan.layout,
+        usize::from(explicit),
+        &mut headers,
+        &mut depths,
+    );
     let mut bounds = vec![];
     for (i, n) in d.plan.children.iter().enumerate() {
         let label = n.name.as_deref().unwrap_or_else(|| n.kind.name());
@@ -106,7 +125,7 @@ pub(super) fn tree(
                 &mut d.selected,
                 drag,
                 idx + 1,
-                &format!("{}{}", "   ".repeat(depth + 1), header),
+                &format!("{}{}", "   ".repeat(*depth), header),
             );
         }
         let inset = depths.get(i).copied().unwrap_or_default().min(6) as f32 * 10.;
@@ -149,7 +168,7 @@ pub(super) fn tree(
             &mut d.selected,
             drag,
             idx + 1,
-            &format!("{}{}", "   ".repeat(depth + 1), header),
+            &format!("{}{}", "   ".repeat(*depth), header),
         );
     }
     if let (Some(first), Some(last)) = (bounds.first(), bounds.last()) {
@@ -176,6 +195,7 @@ pub(super) fn tree(
             Kind::ComboBox,
             Kind::RadioButton,
             Kind::Image,
+            Kind::PasswordBox,
         ] {
             let response = row(ui, k, k.name(), false, true);
             if response.drag_started() {
@@ -190,6 +210,12 @@ pub(super) fn tree(
                 } else {
                     d.add(k);
                 }
+            }
+        }
+        for kind in [studio_core::Container::Row, studio_core::Container::Column] {
+            let name = format!("Добавить {}", kind.tag());
+            if ui.button(name).clicked() {
+                tools.action = Some(actions::Action::AddGroup(kind));
             }
         }
     });
@@ -270,6 +296,7 @@ pub(super) fn inspector(
                             .accessible_name("Индекс");
                     });
                 }
+                Kind::PasswordBox => {}
                 Kind::Image => image_input(ui, &mut n.text),
                 _ => input(ui, "Текст", &mut n.text),
             }
@@ -282,17 +309,22 @@ pub(super) fn inspector(
                 ui.spacing_mut().slider_width = 90.;
                 ui.add(egui::Slider::new(&mut n.value, 0..=100).text("Старт"));
             }
-            if n.kind == Kind::TextBox {
+            if matches!(n.kind, Kind::TextBox | Kind::PasswordBox) {
                 input(ui, "Подсказка", &mut n.placeholder);
             }
             if matches!(
                 n.kind,
-                Kind::TextBox | Kind::Checkbox | Kind::Slider | Kind::ComboBox | Kind::RadioButton
+                Kind::TextBox
+                    | Kind::PasswordBox
+                    | Kind::Checkbox
+                    | Kind::Slider
+                    | Kind::ComboBox
+                    | Kind::RadioButton
             ) && event_binding(ui, "on_change", "ChangeEvent", &mut n.on_change)
             {
                 *event_method = Some((i, EventKind::Change));
             }
-            if n.kind == Kind::TextBox
+            if matches!(n.kind, Kind::TextBox | Kind::PasswordBox)
                 && event_binding(ui, "on_submit", "SubmitEvent", &mut n.on_submit)
             {
                 *event_method = Some((i, EventKind::Submit));
@@ -322,7 +354,65 @@ pub(super) fn inspector(
                     *method = Some(i);
                 }
             }
-            ui.checkbox(&mut n.fill, "На всю ширину");
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut n.visible, "Виден");
+                ui.checkbox(&mut n.enabled, "Доступен");
+            });
+            if matches!(n.kind, Kind::Label | Kind::Button) {
+                ui.collapsing("Оформление", |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label("Шрифт");
+                        let default = if n.kind == Kind::Button { 15 } else { 16 };
+                        let mut value = n.font_size.unwrap_or(default);
+                        if ui
+                            .add(egui::DragValue::new(&mut value).range(1..=96))
+                            .accessible_name("Размер шрифта")
+                            .changed()
+                        {
+                            n.font_size = Some(value);
+                        }
+                    });
+                    tint(
+                        ui,
+                        "Текст",
+                        &mut n.color,
+                        if n.kind == Kind::Button { WHITE } else { INK },
+                    );
+                    if n.kind == Kind::Button {
+                        tint(ui, "Фон", &mut n.background, BLUE);
+                    }
+                });
+            }
+            if n.canvas {
+                ui.label("Положение в Canvas");
+                ui.horizontal(|ui| {
+                    ui.add(egui::DragValue::new(&mut n.x).prefix("X "));
+                    ui.add(egui::DragValue::new(&mut n.y).prefix("Y "));
+                });
+                ui.label("Размер в пунктах · 0 = авто");
+                let mut width = n.width.unwrap_or_default();
+                let mut height = n.height.unwrap_or_default();
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::DragValue::new(&mut width)
+                            .range(0..=8192)
+                            .prefix("Ш "),
+                    );
+                    ui.add(
+                        egui::DragValue::new(&mut height)
+                            .range(0..=8192)
+                            .prefix("В "),
+                    );
+                });
+                n.width = (width > 0).then_some(width);
+                n.height = (height > 0).then_some(height);
+                if n.width.is_some() {
+                    n.fill = false;
+                }
+            }
+            if ui.checkbox(&mut n.fill, "На всю ширину").changed() && n.fill {
+                n.width = None;
+            }
         });
         ui.add_space(8.);
         ui.horizontal(|ui| {
@@ -445,6 +535,9 @@ pub(super) fn grouping(ui: &mut Ui, amount: &mut usize) -> Option<Option<studio_
             }
         });
     }
+    if ui.add(button("Canvas", BLUE, TINT, 108.)).clicked() {
+        action = Some(Some(Canvas(0, 240)));
+    }
     if ui.button("Снять группировку").clicked() {
         action = Some(None);
     }
@@ -487,4 +580,22 @@ fn image_input(ui: &mut Ui, hex: &mut String) {
         ui.label(&msg);
     }
     ui.data_mut(|d| d.insert_temp(id, (path, msg)));
+}
+
+fn tint(ui: &mut Ui, label: &str, value: &mut Option<u32>, default: C) {
+    ui.horizontal(|ui| {
+        ui.label(label);
+        let color = value.map_or(default, |rgb| {
+            let [_, r, g, b] = rgb.to_be_bytes();
+            C::from_rgb(r, g, b)
+        });
+        let mut rgb = [color.r(), color.g(), color.b()];
+        if ui.color_edit_button_srgb(&mut rgb).changed() {
+            let [r, g, b] = rgb;
+            *value = Some(u32::from_be_bytes([0, r, g, b]));
+        }
+        if ui.small_button("Сброс").clicked() {
+            *value = None;
+        }
+    });
 }

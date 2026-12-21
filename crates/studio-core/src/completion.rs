@@ -156,6 +156,58 @@ fn lex(mut s: &str, rust: bool) -> Vec<Token<'_>> {
     tokens
 }
 
+/// Language-aware spans for the editor. Unstyled text stays in the source buffer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Highlight {
+    Comment,
+    String,
+    Value,
+    Keyword,
+    Type,
+    Property,
+    Event,
+}
+
+const PROPERTIES: &str = "title text placeholder width height padding gap columns checked value x y position size color background radius enabled visible font_size";
+const TYPES: &str = "Form State ClickEvent ChangeEvent SubmitEvent ChangeValue bool char str usize isize u8 u16 u32 u64 u128 i8 i16 i32 i64 i128 f32 f64";
+
+fn style(token: Token<'_>, rust: bool) -> Option<Highlight> {
+    use Highlight::*;
+    match token.class {
+        Class::Comment => return Some(Comment),
+        Class::Literal => return Some(String),
+        Class::Symbol if !rust && token.text == "->" => return Some(Event),
+        Class::Symbol => return None,
+        Class::Word => {}
+    }
+    let word = token.text;
+    if word.starts_with(|c: char| c.is_ascii_digit()) || matches!(word, "true" | "false") {
+        return Some(Value);
+    }
+    let listed = |list: &str| list.split_ascii_whitespace().any(|item| item == word);
+    if rust {
+        if PRELUDE.contains(&word) || listed(TYPES) || word == "Self" {
+            return Some(Type);
+        }
+        return listed(KEYWORDS).then_some(Keyword);
+    }
+    if TAGS.contains(&word) || matches!(word, "Window" | "CheckBox") {
+        return Some(Type);
+    }
+    match word {
+        "on_click" | "on_change" | "on_submit" => Some(Event),
+        "auto" | "fill" => Some(Value),
+        _ => listed(PROPERTIES).then_some(Property),
+    }
+}
+
+pub fn highlights(source: &str, rust: bool) -> impl Iterator<Item = (Range<usize>, Highlight)> {
+    lex(source, rust).into_iter().filter_map(move |token| {
+        let color = style(token, rust)?;
+        Some((token.start..token.end, color))
+    })
+}
+
 fn raw_string(s: &str) -> Option<(usize, bool)> {
     let tail = s
         .strip_prefix("br")
@@ -201,12 +253,14 @@ const PRELUDE: &[&str] = &[
     "Into",
 ];
 const TAGS: &[&str] = &[
+    "Canvas",
     "Column",
     "Row",
     "Grid",
     "ScrollArea",
     "Label",
     "TextBox",
+    "PasswordBox",
     "Button",
     "Checkbox",
     "Slider",
@@ -665,13 +719,26 @@ fn rui_candidates(prefix: &[Token<'_>], source: &str, start: usize, rust: &str) 
     let names = |tags: &[&str]| {
         tags.iter()
             .map(|tag| Candidate::plain(tag, "элемент RUI"))
-            .collect()
+            .collect::<Vec<_>>()
     };
     let depth = prefix.iter().fold(0_usize, |n, t| match t.text {
         "{" => n + 1,
         "}" => n.saturating_sub(1),
         _ => n,
     });
+    let mut stack = Vec::new();
+    let mut parent = "";
+    for token in prefix {
+        match token.text {
+            "{" => stack.push(parent),
+            "}" => {
+                stack.pop();
+            }
+            name if TAGS.contains(&name) || name == "CheckBox" => parent = name,
+            _ => {}
+        }
+    }
+    let canvas = stack.last() == Some(&"Canvas");
     let Some(tag) = segment.first().copied() else {
         return if depth == 0 {
             if prefix.is_empty() {
@@ -680,13 +747,22 @@ fn rui_candidates(prefix: &[Token<'_>], source: &str, start: usize, rust: &str) 
                 Vec::new()
             }
         } else {
-            names(TAGS)
+            let mut tags = names(TAGS);
+            if canvas {
+                tags.retain(|c| {
+                    !matches!(
+                        c.label.as_str(),
+                        "Column" | "Row" | "Grid" | "ScrollArea" | "Canvas"
+                    )
+                });
+            }
+            tags
         };
     };
     use rui_model::EventKind;
     let change = matches!(
         tag,
-        "TextBox" | "Checkbox" | "CheckBox" | "Slider" | "ComboBox" | "RadioButton"
+        "TextBox" | "PasswordBox" | "Checkbox" | "CheckBox" | "Slider" | "ComboBox" | "RadioButton"
     );
     let event = if segment.ends_with(&["->"]) || segment.ends_with(&["on_click", "="]) {
         if tag != "Button" {
@@ -699,7 +775,7 @@ fn rui_candidates(prefix: &[Token<'_>], source: &str, start: usize, rust: &str) 
         }
         Some(EventKind::Change)
     } else if segment.ends_with(&["on_submit", "="]) {
-        if tag != "TextBox" {
+        if !matches!(tag, "TextBox" | "PasswordBox") {
             return Vec::new();
         }
         Some(EventKind::Submit)
@@ -723,7 +799,10 @@ fn rui_candidates(prefix: &[Token<'_>], source: &str, start: usize, rust: &str) 
             })
             .collect();
     }
-    if segment.ends_with(&["checked", "="]) {
+    if ["checked", "enabled", "visible"]
+        .iter()
+        .any(|key| segment.ends_with(&[key, "="]))
+    {
         return names(&["true", "false"]);
     }
     if segment.ends_with(&["width", "="]) {
@@ -733,10 +812,12 @@ fn rui_candidates(prefix: &[Token<'_>], source: &str, start: usize, rust: &str) 
         return Vec::new();
     }
     let props: &[&str] = match tag {
-        "Window" => &["title"],
+        "Window" => &["title", "size"],
+        "Canvas" => &["width", "height", "size", "padding"],
         "Column" | "Row" => &["gap", "padding"],
         "Grid" => &["columns", "gap", "padding"],
         "ScrollArea" => &["height", "gap", "padding"],
+        "PasswordBox" => &["placeholder", "width", "on_change", "on_submit"],
         "TextBox" => &["placeholder", "text", "width", "on_change", "on_submit"],
         "Checkbox" | "CheckBox" => &["checked", "text", "width", "on_change"],
         "Slider" | "ComboBox" | "RadioButton" => &["value", "text", "width", "on_change"],
@@ -745,6 +826,23 @@ fn rui_candidates(prefix: &[Token<'_>], source: &str, start: usize, rust: &str) 
         "Image" | "Label" => &["text", "width"],
         _ => &[],
     };
+    let mut props = props.to_vec();
+    let group = matches!(
+        tag,
+        "Column" | "Row" | "Grid" | "ScrollArea" | "Canvas" | "Window"
+    );
+    if !props.is_empty() && !group {
+        props.extend(["enabled", "visible"]);
+        if canvas {
+            props.extend(["x", "y", "position", "height", "size"]);
+        }
+        if matches!(tag, "Button" | "Label") {
+            props.extend(["color", "font_size"]);
+        }
+        if tag == "Button" {
+            props.extend(["background", "radius"]);
+        }
+    }
     let shorthand = segment
         .get(1..)
         .unwrap_or_default()
@@ -1022,6 +1120,7 @@ mod tests {
     fn suggests_the_right_typed_form_handler() {
         let rust = "impl Form {
             fn apply_change(&mut self, e: rui_runtime::ChangeEvent) {}
+            fn apply_invalid(&mut self, e: ChangeEvent<String>) {}
             fn apply_submit(&mut self, e: rui_runtime::SubmitEvent) {}
         }";
         assert_eq!(
@@ -1142,5 +1241,38 @@ mod tests {
         );
         assert_eq!(text, "self.ui.enabled.set_checked()");
         Ok(())
+    }
+
+    #[test]
+    fn canvas_properties_are_scoped() {
+        let start = "Window Demo { Canvas { Button save po¦";
+        assert_eq!(hints(start, false, ""), ["position"]);
+        assert!(hints("Window Demo { Row { Button save po¦", false, "").is_empty());
+    }
+
+    #[test]
+    fn styles_follow_the_buffer_language() {
+        use Highlight::*;
+        let source = "Grid CheckBox width=fill on_change=edited match u64";
+        let colors = |rust| highlights(source, rust).map(|(_, c)| c).collect::<Vec<_>>();
+        assert_eq!(colors(false), [Type, Type, Property, Value, Event]);
+        assert_eq!(colors(true), [Keyword, Type]);
+    }
+
+    #[test]
+    fn styles_preserve_literal_and_comment_boundaries() {
+        let source = "я r#\"// fn\"# /* a /* b */ c */ 'ж' // конец";
+        let spans: Vec<_> = highlights(source, true)
+            .map(|(range, color)| (source.get(range), color))
+            .collect();
+        assert_eq!(
+            spans,
+            [
+                (Some("r#\"// fn\"#"), Highlight::String),
+                (Some("/* a /* b */ c */"), Highlight::Comment),
+                (Some("'ж'"), Highlight::String),
+                (Some("// конец"), Highlight::Comment),
+            ]
+        );
     }
 }

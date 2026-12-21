@@ -1,0 +1,17 @@
+Window Tools "Инструменты" size=640,360 {
+    Canvas width=fill height=fill {
+        Button save "Сохранить" -> save_click {
+            position: 20, 20
+            size: 148, 44
+            background: #007ACC
+            color: #FFFFFF
+            radius: 6
+        }
+        CheckBox autosave "Автосохранение" {
+            x: 20
+            y: 80
+            checked: true
+            on_change: autosave_changed
+        }
+    }
+}

@@ -443,6 +443,9 @@ impl Studio {
             self.status = msg;
         }
         self.header(ui);
+        if let Some(message) = &self.doc.metadata_warning {
+            ui.label(message);
+        }
         self.builds.panel(ui);
         let before = self.doc.current.clone();
         let visual = self.tab == Tab::Design;
@@ -464,6 +467,7 @@ impl Studio {
                             ui.add_enabled_ui(self.doc.current.valid(), |ui| {
                                 tree(
                                     ui,
+                                    studio_core::explicit_column(&self.doc.current.source),
                                     &mut self.doc.current.draft,
                                     &mut self.drag,
                                     &mut self.method,
@@ -581,10 +585,11 @@ impl Studio {
             self.open_event_method(i, event);
             ctx.request_repaint();
         }
-        if self.drag.is_some() {
+        if self.drag.is_some() || self.tools.moving.is_some() {
             ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
             if ctx.input(|i| !i.pointer.primary_down() || i.key_pressed(egui::Key::Escape)) {
                 self.drag = None;
+                self.tools.moving = None;
             }
         }
         if ctx.input(|i| i.viewport().close_requested()) && self.doc.dirty() && !self.allow_close {

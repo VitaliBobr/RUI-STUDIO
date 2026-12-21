@@ -22,6 +22,21 @@ fn diagnostics() -> Result<(), Box<dyn std::error::Error>> {
     );
     Ok(())
 }
+
+#[test]
+fn preserve_bom_and_crlf() -> Result<(), Box<dyn std::error::Error>> {
+    let source = include_str!("profile/help-crlf.rui");
+    assert!(source.starts_with('\u{feff}'));
+    assert!(source.contains("\r\n"));
+    assert!(!source.replace("\r\n", "").contains(['\r', '\n']));
+    let mut plan = parse(source)?;
+    assert_eq!(patch(source, &plan, None)?, source);
+    plan.title = "Помощь".into();
+    let expected = source.replacen("Справка", "Помощь", 1);
+    assert_eq!(patch(source, &plan, None)?, expected);
+    Ok(())
+}
+
 #[test]
 fn typed_roundtrip() -> Result<(), Box<dyn std::error::Error>> {
     let source = include_str!("profile/typed.rui");
@@ -42,5 +57,26 @@ fn typed_roundtrip() -> Result<(), Box<dyn std::error::Error>> {
             .map(|e| e.code),
         Some("E030")
     );
+    Ok(())
+}
+
+#[test]
+fn check_concrete_event_types() -> Result<(), Box<dyn std::error::Error>> {
+    let source = "Window Demo { TextBox query on_change=edit(event) on_submit=send(event) }";
+    let rust = "impl Form {
+        fn edit(&mut self, e: rui_runtime::ChangeEvent) {}
+        fn send(&mut self, e: SubmitEvent) {}
+    }";
+    check_methods(source, rust)?;
+    for invalid in [
+        rust.replace("ChangeEvent", "ChangeEvent<String>"),
+        rust.replace("SubmitEvent", "SubmitEvent<bool>"),
+        rust.replace("SubmitEvent", "ClickEvent"),
+    ] {
+        assert_eq!(
+            check_methods(source, &invalid).err().map(|e| e.code),
+            Some("E030")
+        );
+    }
     Ok(())
 }
