@@ -57,6 +57,10 @@ jobs:
       - uses: android-actions/setup-android@v3
         with:
           packages: "platforms;android-35 build-tools;35.0.0 ndk;27.2.12479018"
+      - name: Configure Maven mirror for Android CI
+        run: |
+          mkdir -p "$GRADLE_USER_HOME/init.d"
+          cp mobile/ci-maven-mirror.gradle "$GRADLE_USER_HOME/init.d/rui-mirror.gradle"
       - name: Build Android editor APK
         run: |
           gradle -p mobile/android :app:assembleDebug :app:lintDebug

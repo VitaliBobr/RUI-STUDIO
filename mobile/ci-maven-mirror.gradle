@@ -1,0 +1,14 @@
+// CI fallback for Maven Central rate limiting on shared runners.
+settingsEvaluated { settings ->
+    def configureRepositories = { repositories ->
+        repositories.clear()
+        repositories.google()
+        repositories.maven {
+            url = new URI("https://maven-central.storage-download.googleapis.com/maven2/")
+        }
+        repositories.mavenCentral()
+        repositories.gradlePluginPortal()
+    }
+    configureRepositories(settings.pluginManagement.repositories)
+    configureRepositories(settings.dependencyResolutionManagement.repositories)
+}
