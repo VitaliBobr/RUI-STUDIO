@@ -1,7 +1,7 @@
 name: RUI verification
 on:
   push:
-    branches: [main, "verify/dev4a"]
+    branches: [main, "verify/dev4a", "dev6/**"]
   pull_request:
     branches: [main]
   workflow_dispatch:

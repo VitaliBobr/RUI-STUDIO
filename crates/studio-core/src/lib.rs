@@ -9,6 +9,7 @@ pub use rui_model::{Container, EventBinding, EventKind, FormPlan, Kind, Layout, 
 use std::io;
 mod files;
 mod metadata;
+pub use metadata::Widgets;
 mod methods;
 use std::path::{Path, PathBuf};
 
@@ -329,11 +330,24 @@ impl Document {
             self.undo.push(std::mem::replace(&mut self.current, next));
         }
     }
+    /// Restore the form and its Rust source as a single undoable edit.
+    pub fn restore_buffers(&mut self, source: String, rust: String) {
+        let before = self.current.clone();
+        self.replace_source(source);
+        self.current.rust = rust;
+        self.remember(before);
+    }
     pub fn edit_source(&mut self, text: String) {
+        if text != self.current.source {
+            let before = self.current.clone();
+            self.replace_source(text);
+            self.remember(before);
+        }
+    }
+    fn replace_source(&mut self, text: String) {
         if text == self.current.source {
             return;
         }
-        let before = self.current.clone();
         let c = &mut self.current;
         c.source = text;
         c.inspector_error = false;
@@ -358,7 +372,6 @@ impl Document {
             }
             Err(e) => c.error = Some(e),
         }
-        self.remember(before);
     }
     pub fn edit_rust(&mut self, code: String) {
         let before = self.current.clone();
