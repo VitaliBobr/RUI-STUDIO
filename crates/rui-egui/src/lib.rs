@@ -423,12 +423,8 @@ fn draw_grid(
                     let position = row * count + column;
                     let range = col.max_rect().x_range();
                     let name = format!("{} · {}", row + 1, column + 1);
-                    let caption = col.add(
-                        egui::Label::new(
-                            RichText::new(name).small().color(INK.gamma_multiply(0.65)),
-                        )
-                        .truncate(),
-                    );
+                    let label = RichText::new(name).size(12.).color(INK);
+                    let caption = col.add(egui::Label::new(label).truncate());
                     caption.accessible_name(format!("Ячейка Grid {}, {}", row + 1, column + 1));
                     if let Some(item) = items.get(position) {
                         col.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {

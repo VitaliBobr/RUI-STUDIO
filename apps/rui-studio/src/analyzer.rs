@@ -233,6 +233,37 @@ fn uri(path: &Path) -> Option<String> {
     Some(result)
 }
 
+fn windows_file_uri(uri: &str) -> Option<(u8, &str)> {
+    let relative = uri.strip_prefix("file:///")?;
+    let drive = *relative.as_bytes().first()?;
+    if !drive.is_ascii_alphabetic() {
+        return None;
+    }
+    let rest = relative.get(1..)?;
+    let path = rest
+        .strip_prefix(":/")
+        .or_else(|| rest.strip_prefix("%3A/"))
+        .or_else(|| rest.strip_prefix("%3a/"))?;
+    Some((drive.to_ascii_lowercase(), path))
+}
+
+fn diagnostics_match(msg: &Value, document: &str, version: u64, windows: bool) -> bool {
+    msg.get("method").and_then(Value::as_str) == Some("textDocument/publishDiagnostics")
+        && msg.pointer("/params/version").and_then(Value::as_u64) == Some(version)
+        && msg
+            .pointer("/params/uri")
+            .and_then(Value::as_str)
+            .is_some_and(|uri| {
+                // rust-analyzer lowercases Windows drive letters when it emits
+                // document URIs. Only the drive prefix is interchangeable:
+                // path components can still be case-sensitive on Windows.
+                uri == document
+                    || (windows
+                        && windows_file_uri(document)
+                            .is_some_and(|expected| windows_file_uri(uri) == Some(expected)))
+            })
+}
+
 fn caret_position(text: &str, caret: usize) -> Value {
     let mut line = 0usize;
     let mut column = 0usize;
@@ -703,9 +734,7 @@ fn analyze_loop(
             });
         }
         if let Some(msg) = server.receive()? {
-            if msg.get("method").and_then(Value::as_str) == Some("textDocument/publishDiagnostics")
-                && msg.pointer("/params/uri").and_then(Value::as_str) == Some(document)
-                && msg.pointer("/params/version").and_then(Value::as_u64) == Some(version)
+            if diagnostics_match(&msg, document, version, cfg!(windows))
                 && let Some(text) = &text
                 && let Ok(mut state) = shared.lock()
             {
@@ -862,6 +891,36 @@ mod tests {
         };
         assert_eq!(offer.apply(&mut text, 0..0), None);
         assert_eq!(text, "abcd");
+    }
+
+    #[test]
+    fn matches_windows_diagnostics_by_document_and_exact_version() {
+        let document = "file:///C:/Users/Test%20Me/Model.rs";
+        let msg = |uri: &str, version: Value| {
+            json!({
+                "method": "textDocument/publishDiagnostics",
+                "params": {"uri": uri, "version": version, "diagnostics": []}
+            })
+        };
+        let lower = "file:///c:/Users/Test%20Me/Model.rs";
+        assert!(diagnostics_match(&msg(lower, json!(7)), document, 7, true));
+        assert!(diagnostics_match(
+            &msg("file:///c%3A/Users/Test%20Me/Model.rs", json!(7)),
+            document,
+            7,
+            true
+        ));
+        assert!(!diagnostics_match(&msg(lower, json!(7)), document, 7, false));
+        for uri in [
+            "file:///d:/Users/Test%20Me/Model.rs",
+            "file:///c:/Users/Test%20Me/model.rs",
+            "file:///c:/Users/Test%20Me/Other.rs",
+            "file://elsewhere/c:/Users/Test%20Me/Model.rs",
+        ] {
+            assert!(!diagnostics_match(&msg(uri, json!(7)), document, 7, true));
+        }
+        assert!(!diagnostics_match(&msg(lower, json!(6)), document, 7, true));
+        assert!(!diagnostics_match(&msg(lower, Value::Null), document, 7, true));
     }
 
     #[test]
