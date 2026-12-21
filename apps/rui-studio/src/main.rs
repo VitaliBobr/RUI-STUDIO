@@ -12,6 +12,7 @@ mod canvas;
 mod editor;
 mod files;
 mod panels;
+mod tutorial;
 use panels::{inspector, tree};
 
 const CANVAS: C = C::from_rgb(239, 243, 250);
@@ -63,6 +64,7 @@ struct Studio {
     doc: Document,
     builds: build::Builds,
     dialog: files::Dialog,
+    tutorial: tutorial::Tutorial,
     amount: usize,
     drag: Option<Drag>,
     line: Option<usize>,
@@ -104,6 +106,7 @@ impl Studio {
             analyzer: None,
             builds: Default::default(),
             dialog: Default::default(),
+            tutorial: Default::default(),
             amount: 2,
             drag: None,
             pending: Default::default(),
@@ -246,6 +249,13 @@ impl Studio {
                         .clicked()
                     {
                         self.choose(false, None);
+                    }
+                    if ui
+                        .add(button("Справка", WHITE, C::from_rgb(40, 52, 80), 76.))
+                        .on_hover_text("Пошаговый урок «Первые шаги»  ·  F1")
+                        .clicked()
+                    {
+                        self.tutorial.open = !self.tutorial.open;
                     }
                     ui.add_space(8.);
                     let name = self
@@ -580,6 +590,9 @@ impl Studio {
         if ctx.input(|i| i.viewport().close_requested()) && self.doc.dirty() && !self.allow_close {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.confirm = true;
+        }
+        if !self.confirm && !self.dialog.open {
+            self.tutorial.show(&ctx);
         }
         if !self.confirm {
             self.show_files(&ctx);

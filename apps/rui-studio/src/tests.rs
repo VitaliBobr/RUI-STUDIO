@@ -261,6 +261,56 @@ fn build_button() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[test]
+fn tutorial_navigation_preserves_work_and_progress() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = std::env::temp_dir().join(format!("rui-tutorial-{}", std::process::id()));
+    std::fs::create_dir(&dir)?;
+    let dest = dir.join("FirstApp.rui");
+    let mut h = harness(Document::open(dir.join("Demo.rui"), TEMPLATE)?);
+    let source = h.state().doc.current.source.clone();
+    h.get_by_label("Справка").click();
+    h.run();
+    h.get_by_label("Создайте учебную форму");
+    h.get_by_label("Далее").click();
+    h.run();
+    h.get_by_label("Добавьте надпись и кнопку");
+    h.get_by_label("Далее").click();
+    h.run();
+    h.get_by_label("Привяжите действие к кнопке");
+    h.get_by_label("Копировать строку");
+    h.get_by_label("Назад").click();
+    h.run();
+    h.get_by_label("Добавьте надпись и кнопку");
+    assert_eq!(h.state().doc.current.source, source);
+    assert!(!h.state().doc.dirty());
+
+    h.state_mut()
+        .choose(true, Some(dest.to_string_lossy().into_owned()));
+    h.run();
+    h.get_by_label("Создать").click();
+    h.run();
+    assert_eq!(h.state().doc.path(), dest);
+    h.get_by_label("Добавьте надпись и кнопку");
+
+    for _ in 0..3 {
+        h.get_by_label("Далее").click();
+        h.run();
+    }
+    h.get_by_label("Что попробовать дальше");
+    h.get_by_label("Завершить урок").click();
+    h.run();
+    assert!(!h.state().tutorial.open);
+    h.key_press(egui::Key::F1);
+    h.run();
+    h.get_by_label("Что попробовать дальше");
+    h.get_by_label("С начала").click();
+    h.run();
+    h.get_by_label("Создайте учебную форму");
+    assert!(!h.state().doc.dirty());
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
+#[test]
 fn create_form_and_refuse_overwrite() -> Result<(), Box<dyn std::error::Error>> {
     let dir = std::env::temp_dir().join(format!("rui-dialog-{}", std::process::id()));
     std::fs::create_dir(&dir)?;
@@ -729,6 +779,16 @@ fn completion_screenshots() -> Result<(), Box<dyn std::error::Error>> {
     h.event(egui::Event::PointerMoved(to));
     h.step();
     h.render()?.save(output.join("grid-drop.png"))?;
+
+    let mut h = harness(Document::open(output.join("Tutorial.rui"), TEMPLATE)?);
+    h.get_by_label("Справка").click();
+    h.run();
+    for _ in 0..2 {
+        h.get_by_label("Далее").click();
+        h.run();
+    }
+    h.get_by_label("Копировать строку");
+    h.render()?.save(output.join("tutorial-rust.png"))?;
     Ok(())
 }
 

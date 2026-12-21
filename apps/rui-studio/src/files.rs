@@ -51,12 +51,18 @@ impl Studio {
             next.save()?;
         }
         let epoch = self.editor_epoch.wrapping_add(1);
+        let tutorial = std::mem::take(&mut self.tutorial);
         *self = Studio::new(next);
+        self.tutorial = tutorial;
         self.editor_epoch = epoch;
         Ok(())
     }
     pub(super) fn shortcuts(&mut self, ctx: &egui::Context) {
         if self.confirm || self.dialog.open {
+            return;
+        }
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F1)) {
+            self.tutorial.open = !self.tutorial.open;
             return;
         }
         if let Some(path) =
