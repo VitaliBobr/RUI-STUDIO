@@ -587,3 +587,60 @@ fn verify_shortcut_does_not_save_or_build() -> Result<(), Box<dyn std::error::Er
     assert!(!path.exists() && !h.state().builds.running());
     Ok(())
 }
+
+#[test]
+fn rust_completion_in_editor_inserts_call_and_keeps_caret_in_arguments()
+-> Result<(), Box<dyn std::error::Error>> {
+    let path = std::env::temp_dir().join(format!("rui-completion-{}.rui", std::process::id()));
+    let doc = Document::open(&path, TEMPLATE)?;
+    let mut h = harness(doc);
+    h.state_mut().tab = Tab::Rust;
+    h.state_mut()
+        .doc
+        .edit_rust("fn greet(person: &str) {}\nfn demo() {\n    gre".into());
+    h.run();
+    h.get_by_label("Код обработчиков Rust").click();
+    h.run();
+    h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::End);
+    h.run();
+    h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::Space);
+    h.run();
+    h.key_press(egui::Key::Tab);
+    h.run();
+    assert!(h.state().doc.current.rust.ends_with("greet()"));
+    h.event(egui::Event::Text("\"Анна\"".into()));
+    h.run();
+    assert!(h.state().doc.current.rust.ends_with("greet(\"Анна\")"));
+    Ok(())
+}
+
+#[test]
+fn rui_completion_opens_on_typing_and_escape_leaves_editor_keys_alone()
+-> Result<(), Box<dyn std::error::Error>> {
+    let path =
+        std::env::temp_dir().join(format!("rui-completion-source-{}.rui", std::process::id()));
+    let doc = Document::open(&path, TEMPLATE)?;
+    let mut h = harness(doc);
+    h.state_mut().tab = Tab::Source;
+    h.state_mut()
+        .doc
+        .edit_source("Window Main {\n    Column {\n        ".into());
+    h.run();
+    h.get_by_label("Текст разметки RUI").click();
+    h.run();
+    h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::End);
+    h.run();
+    h.event(egui::Event::Text("Che".into()));
+    h.run();
+    h.key_press(egui::Key::Enter);
+    h.run();
+    assert!(h.state().doc.current.source.ends_with("Checkbox"));
+    h.event(egui::Event::Text(" ch".into()));
+    h.run();
+    h.key_press(egui::Key::Escape);
+    h.run();
+    h.key_press(egui::Key::Enter);
+    h.run();
+    assert!(h.state().doc.current.source.contains("Checkbox ch\n"));
+    Ok(())
+}

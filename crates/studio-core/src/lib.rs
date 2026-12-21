@@ -1,4 +1,5 @@
 //! Editor and change history, independent of the windowing backend.
+pub mod completion;
 pub mod export;
 pub use rui_compiler::{
     Destination, container_settings, format_plan, node_line, parse, regroup, transfer,
