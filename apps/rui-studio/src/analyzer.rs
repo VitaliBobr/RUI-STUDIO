@@ -910,7 +910,12 @@ mod tests {
             7,
             true
         ));
-        assert!(!diagnostics_match(&msg(lower, json!(7)), document, 7, false));
+        assert!(!diagnostics_match(
+            &msg(lower, json!(7)),
+            document,
+            7,
+            false
+        ));
         for uri in [
             "file:///d:/Users/Test%20Me/Model.rs",
             "file:///c:/Users/Test%20Me/model.rs",
@@ -920,7 +925,12 @@ mod tests {
             assert!(!diagnostics_match(&msg(uri, json!(7)), document, 7, true));
         }
         assert!(!diagnostics_match(&msg(lower, json!(6)), document, 7, true));
-        assert!(!diagnostics_match(&msg(lower, Value::Null), document, 7, true));
+        assert!(!diagnostics_match(
+            &msg(lower, Value::Null),
+            document,
+            7,
+            true
+        ));
     }
 
     #[test]
