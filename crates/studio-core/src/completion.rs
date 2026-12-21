@@ -1074,6 +1074,7 @@ mod tests {
     fn suggests_the_right_typed_form_handler() {
         let rust = "impl Form {
             fn apply_change(&mut self, e: rui_runtime::ChangeEvent) {}
+            fn apply_invalid(&mut self, e: ChangeEvent<String>) {}
             fn apply_submit(&mut self, e: rui_runtime::SubmitEvent) {}
         }";
         assert_eq!(

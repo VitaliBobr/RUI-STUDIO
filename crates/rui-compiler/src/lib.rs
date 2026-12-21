@@ -200,13 +200,30 @@ pub fn event_signature_matches(
     kind: rui_model::EventKind,
     typed: bool,
 ) -> bool {
-    s.receiver()
-        .is_some_and(|r| r.reference.is_some() && r.mutability.is_some())
-        && s.asyncness.is_none()
-        && s.unsafety.is_none()
-        && s.inputs.len() == 1 + usize::from(typed)
-        && (!typed
-            || matches!(s.inputs.last(),Some(syn::FnArg::Typed(a)) if matches!(a.ty.as_ref(),syn::Type::Path(t) if t.path.segments.last().is_some_and(|seg|seg.ident==kind.rust_type()))))
+    let mutable = s
+        .receiver()
+        .is_some_and(|r| r.reference.is_some() && r.mutability.is_some());
+    if !mutable || s.asyncness.is_some() || s.unsafety.is_some() {
+        return false;
+    }
+    if s.inputs.len() != 1 + usize::from(typed) {
+        return false;
+    }
+    if !typed {
+        return true;
+    }
+    let Some(syn::FnArg::Typed(arg)) = s.inputs.last() else {
+        return false;
+    };
+    let syn::Type::Path(ty) = arg.ty.as_ref() else {
+        return false;
+    };
+    // Runtime events are concrete types. A matching name alone also accepts
+    // invalid signatures such as ChangeEvent<String> until the Cargo build.
+    ty.path
+        .segments
+        .last()
+        .is_some_and(|seg| seg.ident == kind.rust_type() && seg.arguments.is_none())
 }
 pub fn check_version(dir: &std::path::Path) -> Result<(), Diagnostic> {
     let dir = std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf());

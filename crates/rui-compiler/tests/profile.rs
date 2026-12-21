@@ -59,3 +59,24 @@ fn typed_roundtrip() -> Result<(), Box<dyn std::error::Error>> {
     );
     Ok(())
 }
+
+#[test]
+fn check_concrete_event_types() -> Result<(), Box<dyn std::error::Error>> {
+    let source = "Window Demo { TextBox query on_change=edit(event) on_submit=send(event) }";
+    let rust = "impl Form {
+        fn edit(&mut self, e: rui_runtime::ChangeEvent) {}
+        fn send(&mut self, e: SubmitEvent) {}
+    }";
+    check_methods(source, rust)?;
+    for invalid in [
+        rust.replace("ChangeEvent", "ChangeEvent<String>"),
+        rust.replace("SubmitEvent", "SubmitEvent<bool>"),
+        rust.replace("SubmitEvent", "ClickEvent"),
+    ] {
+        assert_eq!(
+            check_methods(source, &invalid).err().map(|e| e.code),
+            Some("E030")
+        );
+    }
+    Ok(())
+}
