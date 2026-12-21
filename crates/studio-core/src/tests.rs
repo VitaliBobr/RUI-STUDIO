@@ -253,3 +253,26 @@ fn creates_and_opens_handlers_without_changing_other_event_bindings()
     doc.preflight()?;
     Ok(())
 }
+
+#[test]
+fn metadata_survives_rename_and_reopen() -> io::Result<()> {
+    let dir = Temp::dir("metadata")?;
+    let path = dir.0.join("Demo.rui");
+    let meta = path.with_added_extension("meta");
+    let mut doc = Document::open(&path, "Window Demo { Label first }")?;
+    doc.save()?;
+    let before = fs::read_to_string(&meta)?;
+    let snapshot = doc.current.clone();
+    if let Some(node) = doc.current.draft.plan.children.first_mut() {
+        node.name = Some("second".into());
+    }
+    doc.update(snapshot);
+    doc.save()?;
+    let renamed = fs::read_to_string(&meta)?;
+    assert_eq!(before.replace("first", "second"), renamed);
+    let mut reopened = Document::open(&path, "")?;
+    reopened.save()?;
+    assert_eq!(fs::read_to_string(&meta)?, renamed);
+    fs::remove_file(meta)?;
+    Document::open(path, "")?.validate()
+}

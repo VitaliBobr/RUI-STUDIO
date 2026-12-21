@@ -443,6 +443,9 @@ impl Studio {
             self.status = msg;
         }
         self.header(ui);
+        if let Some(message) = &self.doc.metadata_warning {
+            ui.label(message);
+        }
         self.builds.panel(ui);
         let before = self.doc.current.clone();
         let visual = self.tab == Tab::Design;

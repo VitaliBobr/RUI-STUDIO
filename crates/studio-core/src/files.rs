@@ -85,7 +85,7 @@ impl Change<'_> {
     }
 }
 
-fn install_pair(changes: &[Change<'_>]) -> io::Result<()> {
+pub(super) fn install_pair(changes: &[Change<'_>]) -> io::Result<()> {
     for change in changes {
         change.check()?;
     }
