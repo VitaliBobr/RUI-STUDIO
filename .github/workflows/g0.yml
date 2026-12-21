@@ -23,7 +23,7 @@ jobs:
         run: |
           rustup component add rust-analyzer rust-src
           cargo test --release --locked -p rui-studio analyzer_ui_tests:: -- --ignored --nocapture
-      - name: Render Studio completion, Grid and tutorial screenshots
+      - name: Render Studio and template screenshots
         env:
           MESA_SHADER_CACHE_DISABLE: "true"
         run: |

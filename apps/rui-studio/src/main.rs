@@ -640,10 +640,11 @@ impl eframe::App for Studio {
     }
 }
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let path = std::env::args_os()
-        .nth(1)
-        .unwrap_or_else(|| "Greeting.rui".into());
-    let studio = Studio::new(Document::open(path, TEMPLATE)?);
+    let doc = match std::env::args_os().nth(1) {
+        Some(path) => Document::open(path, TEMPLATE)?,
+        None => files::new_greeting(std::path::Path::new(""))?,
+    };
+    let studio = Studio::new(doc);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1180., 740.])

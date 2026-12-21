@@ -311,6 +311,82 @@ fn tutorial_navigation_preserves_work_and_progress() -> Result<(), Box<dyn std::
 }
 
 #[test]
+fn fresh_greeting_ignores_modified_files_and_keeps_them_intact()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = std::env::temp_dir().join(format!("rui-fresh-greeting-{}", std::process::id()));
+    std::fs::create_dir(&dir)?;
+    let previous = dir.join("Greeting.rui");
+    let previous_code = previous.with_extension("rs");
+    let edited = r#"Window Edited "Моя форма" { Label "Мой текст" }"#;
+    let edited_code = "// Мой код";
+    std::fs::write(&previous, edited)?;
+    std::fs::write(&previous_code, edited_code)?;
+    let orphan = dir.join("Greeting-2.rs");
+    std::fs::write(&orphan, "// Не заменять")?;
+    let pending = dir.join("Greeting-3.rui.pending");
+    std::fs::write(&pending, "Не трогать")?;
+
+    let mut next = files::new_greeting(&dir)?;
+    assert_eq!(next.path(), dir.join("Greeting-4.rui"));
+    assert_eq!(next.current.source, TEMPLATE);
+    assert!(next.current.rust.contains("fn greet_click"));
+    assert!(!next.path().exists()); // Startup does not create files until saving.
+    next.save()?;
+    assert_eq!(std::fs::read_to_string(next.path())?, TEMPLATE);
+    assert_eq!(std::fs::read_to_string(&previous)?, edited);
+    assert_eq!(std::fs::read_to_string(&previous_code)?, edited_code);
+    assert_eq!(std::fs::read_to_string(orphan)?, "// Не заменять");
+    assert_eq!(std::fs::read_to_string(pending)?, "Не трогать");
+    assert_eq!(Document::open(previous, TEMPLATE)?.current.source, edited);
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+#[test]
+fn file_dialog_creates_clean_greeting_and_basics_with_rust()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = std::env::temp_dir().join(format!("rui-template-dialog-{}", std::process::id()));
+    std::fs::create_dir(&dir)?;
+    let previous = dir.join("Greeting.rui");
+    let edited = r#"Window Edited "Старый проект" { Label "Мои правки" }"#;
+    std::fs::write(&previous, edited)?;
+    let mut h = harness(Document::open(&previous, TEMPLATE)?);
+    let greeting = dir.join("Copy.rui");
+    h.state_mut()
+        .choose(true, Some(greeting.to_string_lossy().into_owned()));
+    h.run();
+    h.get_by_label("Приветствие").click();
+    h.run();
+    h.get_by_label("Создать").click();
+    h.run();
+    assert_eq!(h.state().doc.path(), greeting);
+    assert_eq!(std::fs::read_to_string(&greeting)?, TEMPLATE);
+    h.state().doc.preflight()?;
+    assert_eq!(std::fs::read_to_string(&previous)?, edited);
+
+    let basics = dir.join("Basics.rui");
+    h.state_mut()
+        .choose(true, Some(basics.to_string_lossy().into_owned()));
+    h.run();
+    h.get_by_label("Базовые примеры").click();
+    h.run();
+    h.get_by_label("Создать").click();
+    h.run();
+    assert_eq!(h.state().doc.path(), basics);
+    h.state().doc.preflight()?;
+    assert_eq!(
+        std::fs::read_to_string(&basics)?,
+        include_str!("../templates/basics.rui")
+    );
+    assert_eq!(
+        std::fs::read_to_string(basics.with_extension("rs"))?,
+        include_str!("../templates/basics.rs")
+    );
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+#[test]
 fn create_form_and_refuse_overwrite() -> Result<(), Box<dyn std::error::Error>> {
     let dir = std::env::temp_dir().join(format!("rui-dialog-{}", std::process::id()));
     std::fs::create_dir(&dir)?;
@@ -789,6 +865,20 @@ fn completion_screenshots() -> Result<(), Box<dyn std::error::Error>> {
     }
     h.get_by_label("Копировать строку");
     h.render()?.save(output.join("tutorial-rust.png"))?;
+    let mut h = harness(Document::open(output.join("StarterGallery.rui"), TEMPLATE)?);
+    let basics = output.join(format!("StarterGallery-{}.rui", std::process::id()));
+    h.state_mut()
+        .choose(true, Some(basics.to_string_lossy().into_owned()));
+    h.run();
+    h.get_by_label("Базовые примеры").click();
+    h.run();
+    h.render()?.save(output.join("template-picker.png"))?;
+    h.get_by_label("Создать").click();
+    h.run();
+    h.get_by_label("Предпросмотр").click();
+    h.run();
+    h.render()?.save(output.join("template-basics.png"))?;
+
     Ok(())
 }
 

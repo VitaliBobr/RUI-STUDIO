@@ -128,6 +128,9 @@ struct Stored {
 impl Stored {
     fn open(path: PathBuf, fallback: &str) -> io::Result<Self> {
         let original = files::read(&path)?;
+        Ok(Self::from_source(path, original, fallback))
+    }
+    fn from_source(path: PathBuf, original: Option<String>, fallback: &str) -> Self {
         let raw = original.as_deref().unwrap_or(fallback);
         let bom = raw.starts_with('\u{feff}');
         let crlf = raw.contains("\r\n");
@@ -135,13 +138,13 @@ impl Stored {
             .strip_prefix('\u{feff}')
             .unwrap_or(raw)
             .replace("\r\n", "\n");
-        Ok(Self {
+        Self {
             path,
             original,
             baseline,
             bom,
             crlf,
-        })
+        }
     }
     fn encode(&self, text: &str) -> String {
         if text == self.baseline
@@ -196,20 +199,55 @@ fn check_pair(path: &std::path::Path) -> io::Result<()> {
     }
     Ok(())
 }
+fn document_paths(path: PathBuf) -> io::Result<(PathBuf, PathBuf)> {
+    if path.extension().and_then(|s| s.to_str()) != Some("rui") {
+        return Err(io::Error::other("Нужен файл .rui"));
+    }
+    let rust = if path.file_name().is_some_and(|f| f == "view.rui") {
+        path.with_file_name("mod.rs")
+    } else {
+        path.with_extension("rs")
+    };
+    check_pair(&path)?;
+    Ok((path, rust))
+}
+
+fn require_unused(path: &Path) -> io::Result<()> {
+    match std::fs::symlink_metadata(path) {
+        Ok(_) => Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            format!("Выберите другое имя: уже существует {}", path.display()),
+        )),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
 impl Document {
     pub fn open(path: impl Into<PathBuf>, template: &str) -> io::Result<Self> {
-        let path = path.into();
-        if path.extension().and_then(|s| s.to_str()) != Some("rui") {
-            return Err(io::Error::other("Нужен файл .rui"));
-        }
-        let rust_path = if path.file_name().is_some_and(|f| f == "view.rui") {
-            path.with_file_name("mod.rs")
-        } else {
-            path.with_extension("rs")
-        };
-        check_pair(&path)?;
-        files::recover(&rust_path, &path)?;
+        let (path, rust) = document_paths(path.into())?;
+        files::recover(&rust, &path)?;
         let view = Stored::open(path, template)?;
+        Self::from_view(view, |plan| Stored::open(rust, &methods::initial(plan)))
+    }
+
+    /// Start a new form without opening, recovering or replacing an existing file.
+    pub fn draft(path: impl Into<PathBuf>, source: &str, rust: Option<&str>) -> io::Result<Self> {
+        let (path, rust_path) = document_paths(path.into())?;
+        for entry in [&path, &rust_path, &path.with_added_extension("pending")] {
+            require_unused(entry)?;
+        }
+        let view = Stored::from_source(path, None, source);
+        Self::from_view(view, |plan| {
+            let code = rust.map_or_else(|| methods::initial(plan), str::to_owned);
+            Ok(Stored::from_source(rust_path, None, &code))
+        })
+    }
+
+    fn from_view(
+        view: Stored,
+        load_rust: impl FnOnce(&FormPlan) -> io::Result<Stored>,
+    ) -> io::Result<Self> {
         let (plan, error) = match parse(&view.baseline) {
             Ok(p) => (p, None),
             Err(e) => (
@@ -217,7 +255,7 @@ impl Document {
                 Some(e),
             ),
         };
-        let logic = Stored::open(rust_path, &methods::initial(&plan))?;
+        let logic = load_rust(&plan)?;
         let selected = plan
             .children
             .iter()

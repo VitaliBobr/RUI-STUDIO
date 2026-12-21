@@ -1,12 +1,50 @@
 use super::*;
 use std::io;
 use std::path::Path;
+const BASICS_VIEW: &str = include_str!("../templates/basics.rui");
+const BASICS_RUST: &str = include_str!("../templates/basics.rs");
 const EMPTY: &str = "Window Main \"Новое окно\" {\n    Column padding=16 gap=8 {\n    }\n}\n";
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Template {
+    #[default]
+    Empty,
+    Greeting,
+    Basics,
+}
+impl Template {
+    fn draft(self, path: &Path) -> io::Result<Document> {
+        match self {
+            Self::Empty => Document::draft(path, EMPTY, None),
+            Self::Greeting => Document::draft(path, TEMPLATE, None),
+            Self::Basics => Document::draft(path, BASICS_VIEW, Some(BASICS_RUST)),
+        }
+    }
+}
+
+pub(super) fn new_greeting(dir: &Path) -> io::Result<Document> {
+    for number in 1..=10_000 {
+        let name = if number == 1 {
+            "Greeting.rui".into()
+        } else {
+            format!("Greeting-{number}.rui")
+        };
+        match Template::Greeting.draft(&dir.join(name)) {
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            result => return result,
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "Нет свободного имени для приветствия",
+    ))
+}
 
 #[derive(Default)]
 pub(super) struct Dialog {
     pub open: bool,
     create: bool,
+    template: Template,
     path: String,
     error: String,
     discard: bool,
@@ -35,21 +73,16 @@ impl Studio {
             return Err(io::Error::other("Сохраните правки или разрешите их сброс"));
         }
         let path = Path::new(self.dialog.path.trim());
-        if self.dialog.create && path.try_exists()? {
-            return Err(io::Error::other("Форма с таким именем уже существует"));
-        }
-        if !self.dialog.create && !path.is_file() {
-            return Err(io::Error::other("Файл не найден"));
-        }
-        let mut next = Document::open(path, EMPTY)?;
-        if self.dialog.create {
-            if next.rust_path().try_exists()? {
-                return Err(io::Error::other(
-                    "Выберите другое имя. Файл Rust уже существует",
-                ));
+        let next = if self.dialog.create {
+            let mut draft = self.dialog.template.draft(path)?;
+            draft.save()?;
+            draft
+        } else {
+            if !path.is_file() {
+                return Err(io::Error::other("Файл не найден"));
             }
-            next.save()?;
-        }
+            Document::open(path, EMPTY)?
+        };
         let epoch = self.editor_epoch.wrapping_add(1);
         let tutorial = std::mem::take(&mut self.tutorial);
         *self = Studio::new(next);
@@ -92,6 +125,29 @@ impl Studio {
                 ui.selectable_value(&mut self.dialog.create, false, "Открыть файл");
                 ui.selectable_value(&mut self.dialog.create, true, "Новая форма");
             });
+            if self.dialog.create {
+                ui.label("Шаблон");
+                ui.horizontal_wrapped(|ui| {
+                    ui.selectable_value(&mut self.dialog.template, Template::Empty, "Пустая форма");
+                    ui.selectable_value(
+                        &mut self.dialog.template,
+                        Template::Greeting,
+                        "Приветствие",
+                    );
+                    ui.selectable_value(
+                        &mut self.dialog.template,
+                        Template::Basics,
+                        "Базовые примеры",
+                    );
+                });
+                ui.label(match self.dialog.template {
+                    Template::Empty => "Пустое окно и минимальный файл Rust.",
+                    Template::Greeting => "Поле имени и кнопка с готовым обработчиком.",
+                    Template::Basics => {
+                        "Элементы, раскладки и события с примерами в коде RUI и Rust."
+                    }
+                });
+            }
             let caption = ui.label("Путь к файлу .rui");
             ui.add(
                 egui::TextEdit::singleline(&mut self.dialog.path)
@@ -100,7 +156,7 @@ impl Studio {
             )
             .labelled_by(caption.id);
             if self.dialog.create {
-                ui.label("Studio создаст пустое окно и файл Rust в существующей папке.");
+                ui.label("Укажите новое имя в существующей папке. Studio создаст пару .rui и .rs.");
             } else {
                 ui.label("Можно также перетащить файл .rui из проводника на окно Studio.");
             }
