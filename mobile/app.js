@@ -121,7 +121,7 @@ if (typeof module !== "undefined") module.exports = {initial,edit,outline,addWid
 if (typeof document !== "undefined") {
   const el = id => document.getElementById(id);
   const key = "rui-mobile-v1";
-  let doc = structuredClone(initial), undo = [], redo = [];
+  let doc = structuredClone(initial), undo = [], redo = [], wasm = null, core = null;
   const status = msg => {el("status").textContent=msg;};
   try {const saved=localStorage.getItem(key); if(saved) doc=validate(JSON.parse(saved));} catch(e) {status("Не удалось прочитать черновик: "+e.message);}
   function validate(d) {
@@ -134,10 +134,18 @@ if (typeof document !== "undefined") {
     el("tree").textContent=outline(doc.rui);
     el("list").textContent=doc.jobs.map(j=>j.target+" · ревизия "+j.revision+" · "+(j.status||"ожидает отправки")).join("\n");
   }
-  function render(){el("rui").value=doc.rui;el("rust").value=doc.rust;el("rui").paint();el("rust").paint();save();}
+  function resetCore() {
+    if(core)core.free();
+    core=wasm && doc.revision<=0xffffffff ? new wasm.Document(doc.rui,doc.rust,doc.revision) : null;
+  }
+  function diagnose() {
+    el("diagnostic").textContent=core ? core.diagnostic() : "Проверка RUI доступна после сборки ядра WASM.";
+  }
+  function render(){el("rui").value=doc.rui;el("rust").value=doc.rust;el("rui").paint();el("rust").paint();resetCore();diagnose();save();}
   function change(field,value) {
     try {const next=edit(doc,field,value,doc.revision);if(next===doc)return;
-      undo.push(doc);if(undo.length>100)undo.shift();redo=[];doc=next;save();
+      if(core && core.edit(field,value,doc.revision)!==next.revision)throw Error("Конфликт ревизий");
+      undo.push(doc);if(undo.length>100)undo.shift();redo=[];doc=next;diagnose();save();
     }catch(e){status(e.message);}
   }
   // Input events preserve the browser's composition and selection.
@@ -247,5 +255,36 @@ if (typeof document !== "undefined") {
     await refresh();
   }catch(e){status(e.message);}};
   el("refresh").onclick=async()=>{try{await refresh();}catch(e){status(e.message);}};
+  const analysisId=crypto.randomUUID();
+  el("analyze").onclick=async()=>{try {
+    const area=el("rust"),source=area.value,offset=area.selectionStart;
+    status("Анализ Rust…");
+    const data=await (await api("/api/completion",{method:"POST",body:JSON.stringify({
+      id:analysisId,rui:doc.rui,rust:source,offset
+    })})).json();
+    if(area.value!==source){status("Код изменился. Повторите анализ.");return;}
+    const box=el("semantic");box.replaceChildren();
+    function position(p) {
+      const lines=source.split("\n");
+      if(p.line<0||p.line>=lines.length||p.character<0||p.character>lines[p.line].length)throw Error("Неверная позиция");
+      return lines.slice(0,p.line).reduce((n,s)=>n+s.length+1,0)+p.character;
+    }
+    for(const item of data.items) {
+      const b=document.createElement("button");b.textContent=item.label;b.title=item.detail;
+      b.onclick=()=>{try {
+        if(area.value!==source)throw Error("Код изменился. Повторите анализ.");
+        const prefix=(source.slice(0,offset).match(/[A-Za-z_][A-Za-z_0-9]*$/)||[""])[0];
+        const start=item.range?position(item.range.start):offset-prefix.length;
+        const end=item.range?position(item.range.end):offset;
+        area.setRangeText(item.insert,start,end,"end");area.focus();area.dispatchEvent(new Event("input",{bubbles:true}));box.replaceChildren();
+      }catch(e){status(e.message);}};
+      box.append(b);
+    }
+    status("Подсказок Rust: "+data.items.length);
+  }catch(e){status(e.message);}};
   render();
+  // The text editor remains usable before the optional WASM bundle is installed.
+  import("./wasm/rui_mobile_core.js").then(async module=>{
+    await module.default();wasm=module;resetCore();diagnose();
+  }).catch(()=>{});
 }

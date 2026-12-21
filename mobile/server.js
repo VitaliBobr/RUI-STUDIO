@@ -5,12 +5,23 @@ const path = require("node:path");
 const crypto = require("node:crypto");
 const {spawn} = require("node:child_process");
 const {projectFiles} = require("./app.js");
+const {Analyzer} = require("./analyzer.js");
 const token = process.env.RUI_BUILD_TOKEN;
 if (!token || token.length < 24) throw Error("Set RUI_BUILD_TOKEN to a random secret of at least 24 characters");
 const root = path.resolve(process.env.RUI_BUILD_DIR || "./rui-builds");
 fs.mkdirSync(root,{recursive:true});
 const targets = {linux:"x86_64-unknown-linux-gnu",windows:"x86_64-pc-windows-gnu"};
 const jobs = new Map(), queue = [];
+const analyzers=new Map();
+const analysisRoot=path.join(root,".analysis");
+if(process.env.RUI_ANALYZER)fs.mkdirSync(analysisRoot,{recursive:true});
+const cleanup=setInterval(()=>{
+  for(const [id,a] of analyzers)if(Date.now()-a.last>300000) {
+    a.close();analyzers.delete(id);fs.rmSync(path.join(analysisRoot,id),{recursive:true,force:true});
+  }
+},60000);
+cleanup.unref();
+process.on("exit",()=>{for(const a of analyzers.values())a.close();});
 let busy=false;
 const safeId = id => typeof id==="string" && /^[a-zA-Z0-9-]{1,80}$/.test(id);
 function save(j) {
@@ -58,18 +69,39 @@ function authorized(req) {
 function json(res,code,data) {
   res.writeHead(code,{"Content-Type":"application/json","Cache-Control":"no-store"});res.end(JSON.stringify(data));
 }
-const files={"/":"index.html","/index.html":"index.html","/app.js":"app.js","/sw.js":"sw.js","/manifest.webmanifest":"manifest.webmanifest"};
-const mime={".html":"text/html; charset=utf-8",".js":"text/javascript; charset=utf-8",".webmanifest":"application/manifest+json"};
+const files={"/":"index.html","/index.html":"index.html","/app.js":"app.js","/sw.js":"sw.js","/manifest.webmanifest":"manifest.webmanifest","/wasm/rui_mobile_core.js":"wasm/rui_mobile_core.js","/wasm/rui_mobile_core_bg.wasm":"wasm/rui_mobile_core_bg.wasm"};
+const mime={".html":"text/html; charset=utf-8",".js":"text/javascript; charset=utf-8",".webmanifest":"application/manifest+json",".wasm":"application/wasm"};
 const server=http.createServer(async(req,res)=>{
   try {
     const url=new URL(req.url,"http://localhost");
     if(req.method==="GET" && Object.hasOwn(files,url.pathname)) {
       const file=path.join(__dirname,files[url.pathname]);
+      if(!fs.existsSync(file))return json(res,404,{error:"WASM bundle not installed"});
       res.writeHead(200,{"Content-Type":mime[path.extname(file)],"X-Content-Type-Options":"nosniff"});
       fs.createReadStream(file).pipe(res);return;
     }
     if(!url.pathname.startsWith("/api/"))return json(res,404,{error:"Not found"});
     if(!authorized(req))return json(res,401,{error:"Unauthorized"});
+    if(req.method==="POST" && url.pathname==="/api/completion") {
+      if(!process.env.RUI_ANALYZER)return json(res,503,{error:"Задайте RUI_ANALYZER на сервере"});
+      let size=0;const chunks=[];
+      for await(const chunk of req) {
+        size+=chunk.length;if(size>1100000)return json(res,413,{error:"Too large"});chunks.push(chunk);
+      }
+      const d=JSON.parse(Buffer.concat(chunks).toString());
+      if(!safeId(d.id)||typeof d.rui!=="string"||typeof d.rust!=="string"||
+        d.rui.length>262144||d.rust.length>262144||!Number.isSafeInteger(d.offset)||
+        d.offset<0||d.offset>d.rust.length)return json(res,400,{error:"Invalid document"});
+      let a=analyzers.get(d.id);
+      if(!a) {
+        if(analyzers.size>=2)return json(res,429,{error:"Лимит сессий анализа"});
+        const dir=path.join(analysisRoot,d.id);
+        fs.rmSync(dir,{recursive:true,force:true});fs.mkdirSync(dir,{recursive:true});
+        a=new Analyzer(dir,d,process.env.RUI_ANALYZER);analyzers.set(d.id,a);
+      }
+      try {return json(res,200,{items:await a.complete(d,d.offset)});}
+      catch(e) {a.close();analyzers.delete(d.id);throw e;}
+    }
     if(req.method==="POST" && url.pathname==="/api/jobs") {
       let size=0;const chunks=[];
       for await(const chunk of req) {

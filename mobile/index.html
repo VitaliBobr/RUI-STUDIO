@@ -20,6 +20,7 @@
 <p id="status" role="status"></p>
 <nav><button id="undo">Отменить</button><button id="redo">Повторить</button><button id="export">Экспорт ZIP</button><button id="backup">Сохранить черновик</button><label> <input id="import" type="file" accept=".json,application/json" hidden><button id="open">Открыть архив проекта</button></label></nav>
 <section><label for="rui">Разметка RUI</label><textarea id="rui" spellcheck="false"></textarea></section>
+<p id="diagnostic" role="status"></p>
 <section><label for="rust">Код Rust</label><textarea id="rust" spellcheck="false"></textarea></section>
 <section><div id="suggestions" aria-label="Подсказки кода"></div><small>Подсказки появляются при вводе. Tab вставляет первую подсказку.</small></section>
 <section><h2>Компоненты</h2><nav id="palette"></nav><pre id="tree"></pre></section>
@@ -27,6 +28,8 @@
 <section><h2>Сборочный сервер</h2>
 <label>Токен <input id="token" type="password" autocomplete="off"></label>
 <button id="send">Отправить очередь</button> <button id="refresh">Обновить статус</button>
+<button id="analyze">Подсказки rust-analyzer</button>
+<nav id="semantic"></nav>
 <p>Сборка Linux и Windows требует настроенного сервера. Упаковка Android пока недоступна.</p>
 <pre id="buildlog" aria-live="polite"></pre><nav id="artifacts"></nav>
 </section>

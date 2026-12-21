@@ -14,7 +14,16 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - run: node --test mobile/app.test.js
+      - run: node --test mobile/*.test.js
+      - name: Test and build document core
+        run: |
+          cargo test --manifest-path mobile/wasm-core/Cargo.toml
+          sh mobile/build-wasm.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: rui-mobile-wasm
+          path: mobile/wasm/
+          if-no-files-found: error
       - name: Check exported Rust project
         run: |
           node mobile/export-check.js "$RUNNER_TEMP/rui-export"
