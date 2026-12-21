@@ -1,4 +1,7 @@
+mod cosmic;
+mod syntax;
 use super::*;
+pub(super) use cosmic::Cosmic;
 use egui::text::{CCursor, CCursorRange, LayoutJob};
 use egui::{Key, Modifiers, TextBuffer, TextEdit, TextFormat};
 use std::sync::Arc;
@@ -7,8 +10,15 @@ const BACK: C = C::from_rgb(24, 33, 52);
 const BASE: C = C::from_rgb(220, 229, 250);
 const LINE: C = C::from_rgb(129, 147, 178);
 fn colorize(ui: &Ui, buf: &dyn TextBuffer, rust: bool) -> Arc<egui::Galley> {
-    use completion::Highlight;
     let source = buf.as_str();
+    styled(ui, source, completion::highlights(source, rust))
+}
+fn styled(
+    ui: &Ui,
+    source: &str,
+    spans: impl Iterator<Item = (std::ops::Range<usize>, completion::Highlight)>,
+) -> Arc<egui::Galley> {
+    use completion::Highlight;
     let mut job = LayoutJob::default();
     let mut append = |part: &str, color| {
         if !part.is_empty() {
@@ -25,7 +35,7 @@ fn colorize(ui: &Ui, buf: &dyn TextBuffer, rust: bool) -> Arc<egui::Galley> {
         }
     };
     let mut end = 0;
-    for (range, style) in completion::highlights(source, rust) {
+    for (range, style) in spans {
         let color = match style {
             Highlight::Comment => C::from_rgb(141, 161, 188),
             Highlight::String => C::from_rgb(137, 226, 194),
@@ -105,6 +115,12 @@ fn editor_filter(popup_open: bool) -> egui::EventFilter {
     }
 }
 
+struct Anchor<'a> {
+    response: &'a egui::Response,
+    cursor: Option<CCursor>,
+    rect: Rect,
+    clip: Rect,
+}
 impl CompletionUi {
     fn keys(&self, ui: &Ui, id: egui::Id) -> CompletionKeys {
         if !ui.memory(|m| m.has_focus(id)) {
@@ -138,12 +154,7 @@ impl CompletionUi {
         })
     }
 
-    fn show(
-        &mut self,
-        ui: &Ui,
-        out: &egui::text_edit::TextEditOutput,
-        input: CompletionInput<'_>,
-    ) -> bool {
+    fn show(&mut self, ui: &Ui, out: Anchor<'_>, input: CompletionInput<'_>) -> bool {
         let CompletionInput {
             keys,
             code,
@@ -153,7 +164,7 @@ impl CompletionUi {
             analyzer,
             edited,
         } = input;
-        let id = out.response.id;
+
         let using_popup = self.popup.is_some_and(|rect| {
             ui.input(|i| {
                 i.pointer
@@ -163,19 +174,15 @@ impl CompletionUi {
             })
         });
         let cursor = out
-            .cursor_range
-            .filter(|c| c.primary == c.secondary)
-            .map(|c| c.primary)
+            .cursor
             .or_else(|| using_popup.then(|| CCursor::new(self.caret)));
         let Some(cursor) = cursor.filter(|_| out.response.has_focus() || using_popup) else {
             // Diagnostics do not require keyboard focus. Opening the analyzer
             // from its toolbar link should analyze the existing buffer immediately.
             if let Some(analyzer) = analyzer {
                 let anchor = out
-                    .state
                     .cursor
-                    .char_range()
-                    .map_or_else(|| code.chars().count(), |range| range.primary.index.0);
+                    .map_or_else(|| code.chars().count(), |c| c.index.0);
                 let _ = analyzer.update(code, anchor, false);
             }
             *self = Self::default();
@@ -250,11 +257,8 @@ impl CompletionUi {
         if choices.is_empty() && sig.is_none() {
             return false;
         }
-        let cursor_rect = out
-            .galley
-            .pos_from_cursor(cursor)
-            .translate(out.galley_pos.to_vec2() - vec2(out.galley.rect.left(), 0.));
-        if !out.text_clip_rect.intersects(cursor_rect.expand(1.0)) {
+        let cursor_rect = out.rect;
+        if !out.clip.intersects(cursor_rect.expand(1.0)) {
             return false;
         }
         self.count = choices.len();
@@ -272,7 +276,7 @@ impl CompletionUi {
         } else {
             (cursor_rect.left_bottom() + vec2(0., 3.), Align2::LEFT_TOP)
         };
-        let popup = egui::Area::new(id.with("autocomplete_popup"))
+        let popup = egui::Area::new(out.response.id.with("autocomplete_popup"))
             .pivot(pivot)
             .fixed_pos(position)
             .order(egui::Order::Foreground)
@@ -296,7 +300,13 @@ impl CompletionUi {
                             )
                             .truncate(),
                         );
-                        if row.on_hover_text(candidate.detail()).clicked() {
+                        let help = match candidate {
+                            Choice::Server(offer) => {
+                                offer.documentation.as_deref().unwrap_or(&offer.detail)
+                            }
+                            Choice::Local(item) => &item.detail,
+                        };
+                        if row.on_hover_text(help).clicked() {
                             choice = Some(i);
                         }
                     }
@@ -309,11 +319,6 @@ impl CompletionUi {
         else {
             return false;
         };
-        let mut state = out.state.clone();
-        state
-            .cursor
-            .set_char_range(Some(CCursorRange::one(CCursor::new(next))));
-        state.store(ui.ctx(), id);
         out.response.request_focus();
         ui.ctx().request_repaint();
         self.open = false;
@@ -367,6 +372,14 @@ impl Studio {
                 }
                 if rust {
                     ui.label(text("  /  Rust 2024", 13., LINE));
+                }
+                let mut enabled = self.cosmic.is_some();
+                if ui
+                    .checkbox(&mut enabled, text("Cosmic Text", 13., BASE))
+                    .changed()
+                {
+                    self.cosmic = enabled.then(Cosmic::default);
+                    self.editor_epoch = self.editor_epoch.wrapping_add(1);
                 }
             });
             if let Some(path) = analyzer_path {
@@ -453,6 +466,7 @@ impl Studio {
             ui.visuals_mut().override_text_color = Some(BASE);
             let mut area = egui::ScrollArea::both()
                 .id_salt(("editor", rust))
+                .animated(self.cosmic.is_none())
                 .auto_shrink([false, false]);
             if let Some(line) = self.jump {
                 area = area.vertical_scroll_offset((line.saturating_sub(4) * 21) as f32);
@@ -466,6 +480,40 @@ impl Studio {
                     let mut completion = ui
                         .data_mut(|d| d.get_temp::<CompletionUi>(completion_id))
                         .unwrap_or_default();
+                    if self.cosmic.is_some() && ui.memory(|m| m.has_focus(id)) {
+                        let shortcut = ui.input_mut(|i| {
+                            for modifier in [Modifiers::COMMAND, Modifiers::CTRL] {
+                                if i.consume_key(modifier | Modifiers::SHIFT, Key::Z)
+                                    || i.consume_key(modifier, Key::Y)
+                                {
+                                    return Some(true);
+                                }
+                                if i.consume_key(modifier, Key::Z) {
+                                    return Some(false);
+                                }
+                            }
+                            None
+                        });
+                        if let Some(redo) = shortcut {
+                            if redo {
+                                self.doc.redo();
+                            } else {
+                                self.doc.undo();
+                            }
+                            self.tools.clear();
+                            self.reset_preview();
+                            self.reflect();
+                            self.line = None;
+                            self.jump = None;
+                            code = if rust {
+                                self.doc.current.rust.clone()
+                            } else {
+                                self.doc.current.source.clone()
+                            };
+                            completion = CompletionUi::default();
+                            ui.ctx().request_repaint();
+                        }
+                    }
                     let keys = completion.keys(ui, id);
                     // Popup clicks select a suggestion rather than blurring the editor.
                     let popup_click = completion.popup.is_some_and(|rect| {
@@ -479,6 +527,92 @@ impl Studio {
                         ui.ctx().options_mut(|o| {
                             o.input_options.surrender_focus_on = egui::SurrenderFocusOn::Never
                         });
+                    }
+                    if let Some(cosmic) = &mut self.cosmic {
+                        let engine = if rust {
+                            &mut cosmic.rust
+                        } else {
+                            &mut cosmic.rui
+                        };
+                        let marks = cosmic::Marks {
+                            inspect: rust && self.analyzer.is_some(),
+                            rust,
+                            diagnostics: &diagnostics,
+                            error: if rust {
+                                None
+                            } else {
+                                self.doc.current.error.as_ref().map(|e| e.line)
+                            },
+                            active: self.line,
+                        };
+                        let view = engine.show(
+                            ui,
+                            id,
+                            &mut code,
+                            self.jump.take(),
+                            marks,
+                            &mut cosmic.fonts,
+                        );
+                        changed = view.changed;
+                        if popup_click {
+                            ui.ctx().options_mut(|o| {
+                                o.input_options.surrender_focus_on = previous_focus_policy
+                            });
+                        }
+                        if completion.show(
+                            ui,
+                            Anchor {
+                                response: &view.response,
+                                cursor: view.cursor,
+                                rect: view.rect,
+                                clip: ui.clip_rect(),
+                            },
+                            CompletionInput {
+                                keys,
+                                code: &mut code,
+                                rust,
+                                plan: &self.doc.current.draft.plan,
+                                rust_source: &self.doc.current.rust,
+                                analyzer: self.analyzer.as_ref().filter(|_| rust),
+                                edited: changed,
+                            },
+                        ) {
+                            engine.reset(&code, completion.caret);
+                            changed = true;
+                        } else if rust {
+                            let focused = view.response.has_focus() && view.cursor.is_some();
+                            let pressed = focused
+                                && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F12));
+                            if let Some(server) = &self.analyzer {
+                                if let Some(target) = server.definition(pressed)
+                                    && focused
+                                {
+                                    match target {
+                                        analyzer::Target::Local { caret, line } => {
+                                            engine.navigate(caret);
+                                            completion = CompletionUi::default();
+                                            self.line = Some(line);
+                                            self.status = format!("Определение · строка {line}");
+                                            ui.ctx().request_repaint();
+                                        }
+                                        analyzer::Target::Message(message) => self.status = message,
+                                    }
+                                }
+                                let hover = view.hover.filter(|_| completion.popup.is_none());
+                                if let Some(help) = server.hover(hover) {
+                                    view.response.clone().on_hover_text(help);
+                                }
+                            } else if pressed {
+                                self.status = "Для перехода по F12 включите анализ Cargo".into();
+                                ui.ctx().request_repaint();
+                            }
+                        }
+                        ui.memory_mut(|m| {
+                            m.set_focus_lock_filter(id, editor_filter(completion.popup.is_some()))
+                        });
+                        ui.data_mut(|d| d.insert_temp(completion_id, completion));
+                        view.response.accessible_name(label);
+                        return;
                     }
                     let mut out = TextEdit::multiline(&mut code)
                         .id(id)
@@ -547,9 +681,24 @@ impl Studio {
                         ui.ctx().request_repaint();
                         completion = CompletionUi::default();
                     } else {
-                        changed |= completion.show(
+                        let cursor = out
+                            .cursor_range
+                            .filter(|c| c.primary == c.secondary)
+                            .map(|c| c.primary);
+                        let rect = out
+                            .galley
+                            .pos_from_cursor(
+                                cursor.unwrap_or_else(|| CCursor::new(completion.caret)),
+                            )
+                            .translate(out.galley_pos.to_vec2() - vec2(out.galley.rect.left(), 0.));
+                        if completion.show(
                             ui,
-                            &out,
+                            Anchor {
+                                response: &out.response,
+                                cursor,
+                                rect,
+                                clip: out.text_clip_rect,
+                            },
                             CompletionInput {
                                 keys,
                                 code: &mut code,
@@ -559,7 +708,15 @@ impl Studio {
                                 analyzer: self.analyzer.as_ref().filter(|_| rust),
                                 edited: changed,
                             },
-                        );
+                        ) {
+                            out.state
+                                .cursor
+                                .set_char_range(Some(CCursorRange::one(CCursor::new(
+                                    completion.caret,
+                                ))));
+                            out.state.store(ui.ctx(), id);
+                            changed = true;
+                        }
                     }
                     ui.memory_mut(|m| {
                         m.set_focus_lock_filter(id, editor_filter(completion.popup.is_some()))

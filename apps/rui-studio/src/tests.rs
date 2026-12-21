@@ -747,26 +747,51 @@ fn verify_shortcut_does_not_save_or_build() -> Result<(), Box<dyn std::error::Er
 #[test]
 fn rust_completion_in_editor_inserts_call_and_keeps_caret_in_arguments()
 -> Result<(), Box<dyn std::error::Error>> {
-    let path = std::env::temp_dir().join(format!("rui-completion-{}.rui", std::process::id()));
-    let doc = Document::open(&path, TEMPLATE)?;
-    let mut h = harness(doc);
-    h.state_mut().tab = Tab::Rust;
-    h.state_mut()
-        .doc
-        .edit_rust("fn greet(person: &str) {}\nfn demo() {\n    gre".into());
-    h.run();
-    h.get_by_label("Код обработчиков Rust").click();
-    h.run();
-    h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::End);
-    h.run();
-    h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::Space);
-    h.run();
-    h.key_press(egui::Key::Tab);
-    h.run();
-    assert!(h.state().doc.current.rust.ends_with("greet()"));
-    h.event(egui::Event::Text("\"Анна\"".into()));
-    h.run();
-    assert!(h.state().doc.current.rust.ends_with("greet(\"Анна\")"));
+    for cosmic in [true, false] {
+        let path = std::env::temp_dir().join(format!("rui-completion-{}.rui", std::process::id()));
+        let doc = Document::open(&path, TEMPLATE)?;
+        let mut h = harness(doc);
+        h.state_mut().tab = Tab::Rust;
+        h.state_mut()
+            .doc
+            .edit_rust("fn greet(person: &str) {}\nfn demo() {\n    gre".into());
+        h.run();
+        assert!(h.state().cosmic.is_some());
+        if !cosmic {
+            h.get_by_label("Cosmic Text").click();
+            h.run();
+            assert!(h.state().cosmic.is_none());
+        }
+        h.get_by_label("Код обработчиков Rust").click();
+        h.run();
+        h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::End);
+        h.run();
+        h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::Space);
+        h.run();
+        h.key_press(egui::Key::Tab);
+        h.run();
+        assert!(h.state().doc.current.rust.ends_with("greet()"));
+        h.event(egui::Event::Text("\"Анна\"".into()));
+        h.run();
+        assert!(h.state().doc.current.rust.ends_with("greet(\"Анна\")"));
+        if cosmic {
+            h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::Z);
+            h.run();
+            assert!(h.state().doc.current.rust.ends_with("greet()"));
+            h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::Y);
+            h.run();
+            assert!(h.state().doc.current.rust.ends_with("greet(\"Анна\")"));
+            h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::A);
+            h.run();
+            h.event(egui::Event::Paste("// тест ё\r\nfn main() {}\r\n".into()));
+            h.run();
+            assert_eq!(h.state().doc.current.rust, "// тест ё\nfn main() {}\n");
+            h.get_by_label("Cosmic Text").click();
+            h.run();
+            assert!(h.state().cosmic.is_none());
+            assert_eq!(h.state().doc.current.rust, "// тест ё\nfn main() {}\n");
+        }
+    }
     Ok(())
 }
 
@@ -993,5 +1018,68 @@ fn move_group_with_contents() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(plan.layout.len(), 1);
     assert_eq!(plan.children.len(), 2);
     assert!(studio_core::move_group(&moved, 1, 2).is_err());
+    Ok(())
+}
+
+#[test]
+#[ignore = "release benchmark without renderer or language server"]
+fn editor_latency() -> Result<(), Box<dyn std::error::Error>> {
+    let path = std::env::temp_dir().join(format!("rui-bench-{}.rui", std::process::id()));
+    let mut h = harness(Document::open(path, TEMPLATE)?);
+    h.state_mut().tab = Tab::Rust;
+    h.run();
+    measure_editor(&mut h, false)
+}
+pub(super) fn measure_editor(
+    h: &mut Harness<'_, Studio>,
+    render: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use std::time::Instant;
+    for lines in [1000, 8000] {
+        for cosmic in [false, true] {
+            if h.state().cosmic.is_some() != cosmic {
+                h.get_by_label("Cosmic Text").click();
+                h.run();
+            }
+            let source = format!(
+                "fn main() {{\n{}}} // input",
+                "    let _v = 42;\n".repeat(lines - 2)
+            );
+            h.state_mut().doc.edit_rust(source.clone());
+            h.state_mut().jump = Some(lines);
+            h.run_steps(6);
+            h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::End);
+            h.run_steps(5);
+            let mut cpu = Vec::new();
+            let mut total = Vec::new();
+            for i in 0..24 {
+                h.event(egui::Event::Text("x".into()));
+                let start = Instant::now();
+                h.step();
+                let elapsed = start.elapsed();
+                if render {
+                    std::hint::black_box(h.render()?);
+                }
+                let frame = start.elapsed();
+                assert_eq!(
+                    h.state().doc.current.rust,
+                    format!("{source}{}", "x".repeat(i + 1))
+                );
+                if i >= 3 {
+                    cpu.push(elapsed);
+                    total.push(frame);
+                }
+            }
+            cpu.sort();
+            total.sort();
+            println!(
+                "RUI_LATENCY render={render} cosmic={cosmic} lines={lines} CPU median={:?} p95={:?} frame median={:?} p95={:?}",
+                cpu.get(10),
+                cpu.get(19),
+                total.get(10),
+                total.get(19)
+            );
+        }
+    }
     Ok(())
 }

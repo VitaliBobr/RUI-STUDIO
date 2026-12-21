@@ -69,6 +69,48 @@ fn real_server_completes_and_reports_diagnostics_in_editor()
         assert!(h.state().doc.current.rust.contains("m.from_module"));
         assert_eq!(std::fs::read_to_string(&rust_path)?, initial);
 
+        let source = "/// Local helper docs\nfn helper() {}\nfn main() {\nhelper();\n}";
+        h.state_mut().doc.edit_rust(source.into());
+        h.state_mut().jump = Some(4);
+        h.run();
+        h.key_press(egui::Key::ArrowRight);
+        h.run();
+        let server = h
+            .state()
+            .analyzer
+            .as_ref()
+            .ok_or_else(|| io::Error::other("missing analyzer"))?;
+        let hover = source
+            .rfind("helper")
+            .ok_or_else(|| io::Error::other("missing call"))?
+            + 1;
+        let until = Instant::now() + Duration::from_secs(12);
+        loop {
+            if let Some(help) = server.hover(Some(hover)) {
+                assert!(help.contains("helper"));
+                break;
+            }
+            if Instant::now() >= until {
+                return Err(io::Error::other("missing hover on unsaved function").into());
+            }
+            std::thread::sleep(Duration::from_millis(40));
+        }
+        h.key_press(egui::Key::F12);
+        let until = Instant::now() + Duration::from_secs(12);
+        while h.state().line != Some(2) {
+            if Instant::now() >= until {
+                return Err(io::Error::other(format!("F12: {}", h.state().status)).into());
+            }
+            h.step();
+            std::thread::sleep(Duration::from_millis(40));
+        }
+        h.run();
+        assert_eq!(h.state().doc.current.rust, source);
+        h.event(egui::Event::Text("test_".into()));
+        h.run();
+        assert!(h.state().doc.current.rust.contains("fn test_helper()"));
+        assert_eq!(std::fs::read_to_string(&rust_path)?, initial);
+
         h.state_mut()
             .doc
             .edit_rust("mod model;\nfn main() { let broken = ; }\n".into());
@@ -85,6 +127,9 @@ fn real_server_completes_and_reports_diagnostics_in_editor()
             std::thread::sleep(Duration::from_millis(40));
         }
         h.run();
+        if std::env::var_os("RUI_BENCH_RENDER").is_some() {
+            crate::tests::measure_editor(&mut h, true)?;
+        }
         h.get_by_label("Отключить").click();
         h.run();
         assert!(h.state().analyzer.is_none());
