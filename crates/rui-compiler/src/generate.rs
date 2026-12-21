@@ -32,7 +32,7 @@ pub fn generate(source: &str) -> Result<String, Diagnostic> {
     let mut nodes = String::new();
     let mut read = String::new();
     let mut write = String::new();
-    let mut routes = String::new();
+    let mut routes = Vec::new();
     let mut handlers = BTreeSet::new();
     for n in &plan.children {
         let kind = n.kind.name();
@@ -59,7 +59,7 @@ pub fn generate(source: &str) -> Result<String, Diagnostic> {
                     | rui_model::Kind::Checkbox
             ) {
                 read += &format!("{id:?}=>Some(self.{id}.value()),");
-                write += &format!("{id:?}=>self.{id}.set_value(value),");
+                write += &format!("if name == {id:?} {{ self.{id}.set_value(value); }}\n");
                 format!(",{value}")
             } else {
                 String::new()
@@ -79,22 +79,29 @@ pub fn generate(source: &str) -> Result<String, Diagnostic> {
             };
             let binding = if typed { "event" } else { "_" };
             let arg = if typed { "event" } else { "" };
-            routes += &format!(
-                "({handler:?}, rui_runtime::FormEvent::{variant}({binding})) => {{ self.{handler}({arg}); }},\n"
-            );
+            routes.push((
+                format!("({handler:?}, rui_runtime::FormEvent::{variant}({binding}))"),
+                format!("self.{handler}({arg});"),
+            ));
         }
     }
-    let routes = if routes.is_empty() {
-        "let _ = (method, event);".into()
-    } else {
-        format!("match (method.as_str(),event) {{ {routes} _ => {{}} }}")
+    let routes = match routes.as_slice() {
+        [] => "let _ = (method, event);".into(),
+        [(pattern, call)] => format!("if let {pattern} = (method.as_str(),event) {{ {call} }}"),
+        _ => {
+            let arms: String = routes
+                .iter()
+                .map(|(pattern, call)| format!("{pattern} => {{ {call} }},\n"))
+                .collect();
+            format!("match (method.as_str(),event) {{ {arms} _ => {{}} }}")
+        }
     };
     let controls = if read.is_empty() {
         String::new()
     } else {
         format!(
             r#"fn value(&self,name:&str)->Option<u8>{{match name{{{read}_=>None}}}}
-fn set_value(&mut self,name:&str,value:u8){{let _=value;match name{{{write}_=>()}}}}
+fn set_value(&mut self,name:&str,value:u8){{{write}}}
 "#
         )
     };
