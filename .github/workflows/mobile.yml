@@ -8,16 +8,29 @@ permissions:
   contents: read
 jobs:
   isolated-worker:
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [linux, windows, android]
+    env:
+      TARGET: ${{ matrix.target }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - uses: android-actions/setup-android@v3
+        if: matrix.target == 'android'
+        with:
+          packages: "platforms;android-35 build-tools;35.0.0 ndk;27.2.12479018"
       - name: Build offline worker image
-        run: docker build -f mobile/worker/Dockerfile -t rui-studio-worker:dev5 mobile
+        run: |
+          tag=dev5
+          if [ "$TARGET" != linux ]; then tag="dev5-$TARGET"; fi
+          docker build --build-arg TARGET="$TARGET" -f mobile/worker/Dockerfile -t "rui-studio-worker:$tag" mobile
       - name: Verify isolated device build
-        run: node mobile/worker/smoke.js
+        run: node mobile/worker/smoke.js "$TARGET"
   mobile:
     runs-on: ubuntu-24.04
     timeout-minutes: 90

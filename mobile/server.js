@@ -89,7 +89,7 @@ function runNext() {
     if(!runner) {append(Buffer.from("Isolated runner is not configured"));finish(1);return;}
     // Never pass the administrator token or server environment to a project worker.
     const env={};
-    for(const key of ["PATH","HOME","SystemRoot","DOCKER_HOST","DOCKER_CONTEXT","RUI_WORKER_IMAGE","RUI_CONTAINER_RUNTIME"])
+    for(const key of ["PATH","HOME","SystemRoot","DOCKER_HOST","DOCKER_CONTEXT","RUI_WORKER_IMAGE","RUI_CONTAINER_RUNTIME","ANDROID_HOME"])
       if(process.env[key])env[key]=process.env[key];
     run(runner,[j.target],env,finish);return;
   }
@@ -193,7 +193,7 @@ const server=http.createServer(async(req,res)=>{
       const isolatedTargets=(process.env.RUI_ISOLATED_TARGETS||"linux").split(",").map(s=>s.trim());
       if(scope&&(!process.env.RUI_ISOLATED_RUNNER||!isolatedTargets.includes(j.target)))
         return json(res,503,{error:"Для этой цели не настроен изолированный сборщик"});
-      if(j.target==="android"&&!process.env.RUI_ANDROID_LINKER)
+      if(!scope&&j.target==="android"&&!process.env.RUI_ANDROID_LINKER)
         return json(res,503,{error:"Настройте RUI_ANDROID_LINKER для сборки APK"});
       if(!safeId(j.id)||!Object.hasOwn(targets,j.target)||j.profile!=="release"||
         !Number.isSafeInteger(j.revision)||j.revision<0||
