@@ -24,7 +24,7 @@ function zipFiles(files) {
 function projectFiles(doc) {
   const git = 'git="https://github.com/VitaliBobr/RUI-STUDIO",rev="c59f603fd2e0486a2ecf1d7ab7425f339f6d81c7"';
   return {
-    "Cargo.toml": '[package]\nname="rui-mobile-app"\nversion="0.1.0"\nedition="2024"\n\n[dependencies]\nrui-model={'+git+'}\nrui-runtime={'+git+'}\nrui-egui={'+git+'}\negui="=0.38.1"\neframe={version="=0.38.1",features=["wgpu"]}\n\n[build-dependencies]\nrui-build={'+git+'}\n',
+    "Cargo.toml": '[package]\nname="rui-mobile-app"\nversion="0.1.0"\nedition="2024"\n\n[dependencies]\nrui-model={'+git+'}\nrui-runtime={'+git+'}\nrui-egui={'+git+'}\negui="=0.38.1"\neframe={version="=0.38.1",features=["wgpu"]}\n\n[build-dependencies]\nrui-build={'+git+'}\n\n[workspace]\n',
     "src/greeting/view.rui":doc.rui, "src/greeting/mod.rs":doc.rust,
     "build.rs": 'fn main() -> Result<(), Box<dyn std::error::Error>> {\n    rui_build::compile("greeting")\n}\n',
     "src/main.rs": `mod greeting;
