@@ -370,7 +370,7 @@ impl Studio {
                 }
             });
             if let Some(path) = analyzer_path {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     if let Some(analyzer) = &self.analyzer {
                         ui.label(text(analyzer.badge(), 13., LINE));
                         if ui.link("Отключить").clicked() {

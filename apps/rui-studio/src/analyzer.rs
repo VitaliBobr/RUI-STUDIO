@@ -451,7 +451,13 @@ fn executable() -> Option<PathBuf> {
     } else {
         "rust-analyzer"
     };
-    std::env::split_paths(&std::env::var_os("PATH")?)
+    let cargo = std::env::var_os("CARGO_HOME").map(PathBuf::from).or_else(|| {
+        let home = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+        std::env::var_os(home).map(|p| PathBuf::from(p).join(".cargo"))
+    });
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path)
+        .chain(cargo.map(|p| p.join("bin")))
         .filter(|dir| dir.is_absolute())
         .map(|dir| dir.join(name))
         .find(|path| path.is_file())
@@ -460,8 +466,15 @@ fn executable() -> Option<PathBuf> {
 impl Server {
     fn start(root: &Path) -> io::Result<Self> {
         let path =
-            executable().ok_or_else(|| io::Error::other("установите rust-analyzer и rust-src"))?;
-        let mut command = Command::new(path);
+            executable().ok_or_else(|| io::Error::other("выполните rustup component add rust-analyzer rust-src"))?;
+        let mut command = Command::new(&path);
+        if let Some(bin) = path.parent() {
+            let path = std::env::var_os("PATH").unwrap_or_default();
+            let dirs = std::iter::once(bin.to_owned()).chain(std::env::split_paths(&path));
+            if let Ok(value) = std::env::join_paths(dirs) {
+                command.env("PATH", value);
+            }
+        }
         command
             .current_dir(root)
             .stdin(Stdio::piped())
@@ -531,7 +544,7 @@ impl Server {
             Ok(msg) => Ok(Some(msg)),
             Err(mpsc::RecvTimeoutError::Timeout) => Ok(None),
             Err(mpsc::RecvTimeoutError::Disconnected) => {
-                Err(io::Error::other("соединение LSP закрыто"))
+                Err(io::Error::other("сервер закрыл LSP. Проверьте rustup component add rust-analyzer rust-src"))
             }
         }
     }
@@ -587,6 +600,31 @@ fn server_message(server: &Server, msg: &Value, folder: &Value) -> io::Result<()
     server.send(json!({"jsonrpc":"2.0", "id":id, "result":result}))
 }
 
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn create() -> io::Result<Self> {
+        use std::hash::{BuildHasher, RandomState};
+        let suffix = RandomState::new().hash_one(std::process::id());
+        let root = std::env::temp_dir().join(format!("rui-analyzer-{suffix:x}"));
+        std::fs::create_dir(&root)?;
+        let scratch = Self(root);
+        std::fs::write(
+            scratch.0.join("Cargo.toml"),
+            "[workspace]\n[package]\nname='rui_scratch'\nversion='0.1.0'\nedition='2024'\n[lib]\npath='form.rs'\n",
+        )?;
+        // Only didOpen/didChange carry the user's buffer.
+        std::fs::write(scratch.0.join("form.rs"), "")?;
+        Ok(scratch)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 fn run(shared: &Mutex<Shared>, path: &Path, ui: &egui::Context) -> io::Result<()> {
     let parent = path
         .parent()
@@ -596,8 +634,15 @@ fn run(shared: &Mutex<Shared>, path: &Path, ui: &egui::Context) -> io::Result<()
         path.file_name()
             .ok_or_else(|| io::Error::other("нет имени файла"))?,
     );
-    let root =
-        cargo_root(&file).ok_or_else(|| io::Error::other("нет Cargo.toml для этого файла"))?;
+    let scratch;
+    let (root, file) = if let Some(root) = cargo_root(&file) {
+        (root, file)
+    } else {
+        scratch = Scratch::create()?;
+        let root = std::fs::canonicalize(&scratch.0)?;
+        let file = root.join("form.rs");
+        (root, file)
+    };
     let root_uri = uri(&root).ok_or_else(|| io::Error::other("путь проекта не поддерживается"))?;
     let document =
         uri(&file).ok_or_else(|| io::Error::other("путь документа не поддерживается"))?;
@@ -998,5 +1043,32 @@ mod tests {
         })();
         let _ = std::fs::remove_dir_all(&root);
         result
+    }
+}
+
+#[cfg(test)]
+mod analyzer_ui_tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires installed rust-analyzer"]
+    fn standalone_server() -> io::Result<()> {
+        let dir = Scratch::create()?;
+        std::fs::remove_file(dir.0.join("Cargo.toml"))?;
+        let path = dir.0.join("Unsaved.rs");
+        let analyzer = Analyzer::start(path.clone(), egui::Context::default())?;
+        let left = "struct Demo { standalone_field: u8 } fn check(d: Demo) { d.stand";
+        let code = format!("{left} }}");
+        for attempt in 0..300 {
+            if let Some(result) = analyzer.update(&code, left.len(), attempt % 10 == 0)
+                && result.candidates.iter().any(|c| c.label.starts_with("standalone_field"))
+            {
+                assert!(!path.exists());
+                assert!(!dir.0.join("Cargo.toml").exists());
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        Err(io::Error::other(analyzer.badge()))
     }
 }
