@@ -72,7 +72,7 @@ eframe={version="=0.38.1",features=["wgpu"]}
 eframe={version="=0.38.1",default-features=false,features=["default_fonts","glow","android-native-activity"]}
 winit={version="=0.30.13",default-features=false,features=["android-native-activity"]}
 android_logger="=0.15.1"
-log="=0.4.28"
+log="=0.4.35"
 `;
   files["src/lib.rs"]=`#[cfg(target_os = "android")]
 mod greeting;
