@@ -6,6 +6,8 @@ use rui_runtime::{Anonymous, Fields, Pending};
 pub const INK: Color32 = Color32::from_rgb(28, 38, 57);
 pub const BLUE: Color32 = Color32::from_rgb(47, 79, 207);
 pub const BORDER: Color32 = Color32::from_rgb(206, 215, 230);
+pub const MOBILE_BREAKPOINT: f32 = 480.;
+pub fn mobile_layout(width: f32) -> bool { width < MOBILE_BREAKPOINT }
 
 /// One interactive pass per frame until the adapter exposes input IDs.
 pub fn configure(ctx: &egui::Context) {
@@ -68,7 +70,8 @@ pub fn column(
     let margin = i8::try_from(plan.padding).unwrap_or(i8::MAX);
     egui::Frame::new().inner_margin(margin).show(ui, |ui| {
         ui.spacing_mut().item_spacing.y = plan.gap.into();
-        ui.spacing_mut().interact_size.y = 32.;
+        let mobile = mobile_layout(ui.available_width());
+        ui.spacing_mut().interact_size.y = if mobile { 44. } else { 32. };
         ui.visuals_mut().override_text_color = Some(INK);
         ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::new(1., BORDER);
         ui.visuals_mut().text_edit_bg_color = Some(Color32::from_rgb(250, 251, 254));
@@ -436,6 +439,11 @@ fn layout(ui: &mut Ui, items: &[Layout], state: &mut LayoutState, leaf: &mut dyn
                             .show(ui, |ui| layout(ui, items, state, leaf));
                     }
                     Container::Row | Container::Grid(_) => {
+                        let mobile = ui.available_width() < 480.;
+                        if mobile {
+                            layout(ui, items, state, leaf);
+                            return;
+                        }
                         let count = match kind {
                             Container::Grid(n) => usize::from(*n),
                             _ => items.len(),
@@ -600,5 +608,16 @@ fn picture(ui: &mut Ui, hex: &str, width: f32, fill: bool) -> egui::Response {
         } else {
             "Ошибка PNG"
         })
+    }
+}
+
+#[cfg(test)]
+mod mobile_tests {
+    use super::*;
+    #[test]
+    fn phone_width_uses_mobile_layout() {
+        assert!(mobile_layout(320.));
+        assert!(mobile_layout(479.9));
+        assert!(!mobile_layout(480.));
     }
 }
