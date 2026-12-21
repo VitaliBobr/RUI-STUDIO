@@ -9,6 +9,7 @@ pub enum Action {
     Duplicate,
     Delete,
     Drop(Drag, Destination),
+    Place(Kind, usize, i16, i16),
     Settings(usize, u8, u8, Option<u16>),
 }
 #[derive(Default)]
@@ -160,7 +161,7 @@ impl Tools {
         ui.label(text(kind.tag(), 16., BLUE));
         let mut dim = match kind {
             Container::Grid(n) => Some(u16::from(n)),
-            Container::ScrollArea(h) => Some(h),
+            Container::ScrollArea(h) | Container::Canvas(_, h) => Some(h),
             _ => None,
         };
         let old = (gap, pad, dim);
@@ -227,6 +228,20 @@ impl Studio {
                     selection = BTreeSet::from([i]);
                 }
                 studio_core::transfer(source, &selection, &[], Some(dest))
+            }
+            Action::Place(kind, container, x, y) => {
+                let mut next = d.clone();
+                next.add(kind);
+                let Some(node) = next.plan.children.get_mut(d.plan.children.len()) else {
+                    return;
+                };
+                node.canvas = true;
+                node.x = x;
+                node.y = y;
+                node.fill = false;
+                let dest = Destination::Inside(container);
+                let copies = std::slice::from_ref(node);
+                studio_core::transfer(source, &empty, copies, Some(dest))
             }
             Action::Drop(Drag::Palette(kind), dest) => {
                 let mut next = d.clone();

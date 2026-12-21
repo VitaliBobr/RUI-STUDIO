@@ -908,3 +908,31 @@ fn drag_to_numbered_grid_cell_and_undo() -> Result<(), Box<dyn std::error::Error
     assert_eq!(form.layout.first().map(studio_core::Layout::count), Some(3));
     Ok(())
 }
+
+#[test]
+fn canvas_move_resize_and_undo() -> Result<(), Box<dyn std::error::Error>> {
+    let source = r#"Window Demo {
+    Canvas height=240 {
+        Button test "Move me" position=30,40 size=120,44 // keep
+    }
+}"#;
+    let path = std::env::temp_dir().join(format!("rui-canvas-{}.rui", std::process::id()));
+    let mut doc = Document::open(path, source)?;
+    doc.current.draft.selected = Some(0);
+    let mut h = harness(doc);
+    let from = h.get_by_label("Move me").rect().center();
+    drag(&mut h, from, from + vec2(32., 24.));
+    let moved = source.replace("30,40", "62,64");
+    assert_eq!(h.state().doc.current.source, moved);
+    let grip = h.get_by_label("Move me").rect().right_bottom();
+    drag(&mut h, grip, grip + vec2(20., 12.));
+    let resized = moved.replace("120,44", "140,56");
+    assert_eq!(h.state().doc.current.source, resized);
+    h.get_by_label("Отменить").click();
+    h.run();
+    assert_eq!(h.state().doc.current.source, moved);
+    h.get_by_label("Отменить").click();
+    h.run();
+    assert_eq!(h.state().doc.current.source, source);
+    Ok(())
+}

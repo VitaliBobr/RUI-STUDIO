@@ -168,7 +168,7 @@ pub enum Highlight {
     Event,
 }
 
-const PROPERTIES: &str = "title text placeholder width height padding gap columns checked value";
+const PROPERTIES: &str = "title text placeholder width height padding gap columns checked value x y position size color background radius";
 const TYPES: &str = "Form State ClickEvent ChangeEvent SubmitEvent ChangeValue bool char str usize isize u8 u16 u32 u64 u128 i8 i16 i32 i64 i128 f32 f64";
 
 fn style(token: Token<'_>, rust: bool) -> Option<Highlight> {
@@ -253,6 +253,7 @@ const PRELUDE: &[&str] = &[
     "Into",
 ];
 const TAGS: &[&str] = &[
+    "Canvas",
     "Column",
     "Row",
     "Grid",
@@ -717,13 +718,26 @@ fn rui_candidates(prefix: &[Token<'_>], source: &str, start: usize, rust: &str) 
     let names = |tags: &[&str]| {
         tags.iter()
             .map(|tag| Candidate::plain(tag, "элемент RUI"))
-            .collect()
+            .collect::<Vec<_>>()
     };
     let depth = prefix.iter().fold(0_usize, |n, t| match t.text {
         "{" => n + 1,
         "}" => n.saturating_sub(1),
         _ => n,
     });
+    let mut stack = Vec::new();
+    let mut parent = "";
+    for token in prefix {
+        match token.text {
+            "{" => stack.push(parent),
+            "}" => {
+                stack.pop();
+            }
+            name if TAGS.contains(&name) || name == "CheckBox" => parent = name,
+            _ => {}
+        }
+    }
+    let canvas = stack.last() == Some(&"Canvas");
     let Some(tag) = segment.first().copied() else {
         return if depth == 0 {
             if prefix.is_empty() {
@@ -732,7 +746,16 @@ fn rui_candidates(prefix: &[Token<'_>], source: &str, start: usize, rust: &str) 
                 Vec::new()
             }
         } else {
-            names(TAGS)
+            let mut tags = names(TAGS);
+            if canvas {
+                tags.retain(|c| {
+                    !matches!(
+                        c.label.as_str(),
+                        "Column" | "Row" | "Grid" | "ScrollArea" | "Canvas"
+                    )
+                });
+            }
+            tags
         };
     };
     use rui_model::EventKind;
@@ -785,7 +808,8 @@ fn rui_candidates(prefix: &[Token<'_>], source: &str, start: usize, rust: &str) 
         return Vec::new();
     }
     let props: &[&str] = match tag {
-        "Window" => &["title"],
+        "Window" => &["title", "size"],
+        "Canvas" => &["width", "height", "size", "padding"],
         "Column" | "Row" => &["gap", "padding"],
         "Grid" => &["columns", "gap", "padding"],
         "ScrollArea" => &["height", "gap", "padding"],
@@ -797,6 +821,16 @@ fn rui_candidates(prefix: &[Token<'_>], source: &str, start: usize, rust: &str) 
         "Image" | "Label" => &["text", "width"],
         _ => &[],
     };
+    let mut props = props.to_vec();
+    if canvas && !props.is_empty() {
+        props.extend(["x", "y", "position", "height", "size"]);
+        if matches!(tag, "Button" | "Label") {
+            props.push("color");
+        }
+        if tag == "Button" {
+            props.extend(["background", "radius"]);
+        }
+    }
     let shorthand = segment
         .get(1..)
         .unwrap_or_default()
@@ -1195,6 +1229,13 @@ mod tests {
         );
         assert_eq!(text, "self.ui.enabled.set_checked()");
         Ok(())
+    }
+
+    #[test]
+    fn canvas_properties_are_scoped() {
+        let start = "Window Demo { Canvas { Button save po¦";
+        assert_eq!(hints(start, false, ""), ["position"]);
+        assert!(hints("Window Demo { Row { Button save po¦", false, "").is_empty());
     }
 
     #[test]

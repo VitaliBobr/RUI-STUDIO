@@ -341,7 +341,10 @@ impl<'a> Element<'a> {
             node.y = coordinate("y")?;
             node.color = self.rgb("color")?;
             node.background = self.rgb("background")?;
-            node.radius = self.value("radius").map(|_| self.number("radius")).transpose()?;
+            node.radius = self
+                .value("radius")
+                .map(|_| self.number("radius"))
+                .transpose()?;
             if !self.value("height").is_some_and(|t| t.raw == "auto") {
                 node.height = self.extent("height")?;
             }
@@ -894,7 +897,10 @@ pub fn node_line(source: &str, index: usize) -> Option<usize> {
 }
 
 fn group(e: &Element<'_>) -> bool {
-    matches!(e.tag.raw, "Column" | "Row" | "Grid" | "ScrollArea" | "Canvas")
+    matches!(
+        e.tag.raw,
+        "Column" | "Row" | "Grid" | "ScrollArea" | "Canvas"
+    )
 }
 fn collect(
     parent: &Element<'_>,
@@ -1013,6 +1019,7 @@ pub fn regroup(
     } else {
         "\n"
     };
+    let mut expected = parse(source)?.children;
     if let Some(tag) = kind {
         let tail = parent.children.get(first..).ok_or_else(ambiguous)?;
         let last = tail
@@ -1021,10 +1028,21 @@ pub fn regroup(
         let start = leaf.tag.span.start;
         let end = block(last, source).end;
         let pad = indentation(source, start).unwrap_or_default();
-        let body = source
-            .get(start..end)
-            .ok_or_else(ambiguous)?
-            .replace(nl, &format!("{nl}    "));
+        let mut body = source.get(start..end).ok_or_else(ambiguous)?.to_owned();
+        if matches!(tag, Container::Canvas(..)) {
+            let count = amount.min(tail.len());
+            for (offset, item) in tail.iter().take(count).enumerate().rev() {
+                if group(item) {
+                    return Err(item.tag.fail("E011", "Выберите только виджеты"));
+                }
+                let n = expected.get_mut(index + offset).ok_or_else(ambiguous)?;
+                n.canvas = true;
+                n.x = 8;
+                n.y = (offset * 44 + 8) as i16;
+                body.insert_str(item.insert - start, &format!(" x=8 y={}", n.y));
+            }
+        }
+        let body = body.replace(nl, &format!("{nl}    "));
         edits.0.push((
             start..end,
             format!("{} gap=8 {{{nl}{pad}    {body}{nl}{pad}}}", tag.header()),
@@ -1050,7 +1068,7 @@ pub fn regroup(
         edits.0.push((close..close + 1, String::new()));
     }
     let new = edits.apply(source)?;
-    if parse(&new)?.children != parse(source)?.children {
+    if parse(&new)?.children != expected {
         return Err(ambiguous());
     }
     Ok(new)

@@ -22,6 +22,7 @@ pub struct Painted {
     pub open_method: Option<usize>,
     /// Visible drop cells, deepest first when hit-testing a nested Grid.
     pub grid_cells: Vec<GridCell>,
+    pub canvases: Vec<(usize, Rect)>,
 }
 
 #[derive(Clone, Copy)]
@@ -35,6 +36,7 @@ pub struct GridCell {
 }
 
 struct LayoutState {
+    canvases: Vec<(usize, Rect)>,
     canvas_height: f32,
     next_container: usize,
     design: bool,
@@ -57,6 +59,7 @@ pub fn column(
 ) -> Painted {
     let mut result = Painted::default();
     let mut layout_state = LayoutState {
+        canvases: vec![],
         canvas_height: plan.size.map_or(260., |(_, h)| f32::from(h)),
         next_container: 1,
         design: matches!(mode, Mode::Design(_)),
@@ -331,7 +334,7 @@ pub fn column(
                     )
                     .on_hover_and_drag_cursor(egui::CursorIcon::Grab);
                 result.hits.push(hit.clone());
-                if hit.drag_started() {
+                if hit.drag_started() && !n.canvas {
                     result.drag = Some(index);
                 }
                 if n.kind == Kind::Button && (hit.double_clicked() || response.double_clicked()) {
@@ -356,6 +359,7 @@ pub fn column(
             }
         });
     });
+    result.canvases = layout_state.canvases;
     result.grid_cells = layout_state.grid_cells;
     if !events.is_empty() {
         ui.ctx().request_repaint();
@@ -400,6 +404,7 @@ fn layout(ui: &mut Ui, items: &[Layout], state: &mut LayoutState, leaf: &mut dyn
                         };
                         let (_, rect) = ui.allocate_space(vec2(width.max(1.), height));
                         if state.design {
+                            state.canvases.push((container, rect));
                             ui.painter().rect_stroke(
                                 rect,
                                 0,

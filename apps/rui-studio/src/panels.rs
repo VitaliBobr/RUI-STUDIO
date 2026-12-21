@@ -322,7 +322,28 @@ pub(super) fn inspector(
                     *method = Some(i);
                 }
             }
-            ui.checkbox(&mut n.fill, "На всю ширину");
+            if n.canvas {
+                ui.label("Положение в Canvas");
+                ui.horizontal(|ui| {
+                    ui.add(egui::DragValue::new(&mut n.x).prefix("X "));
+                    ui.add(egui::DragValue::new(&mut n.y).prefix("Y "));
+                });
+                ui.label("Размер в пунктах · 0 = авто");
+                let mut width = n.width.unwrap_or_default();
+                let mut height = n.height.unwrap_or_default();
+                ui.horizontal(|ui| {
+                    ui.add(egui::DragValue::new(&mut width).range(0..=8192).prefix("Ш "));
+                    ui.add(egui::DragValue::new(&mut height).range(0..=8192).prefix("В "));
+                });
+                n.width = (width > 0).then_some(width);
+                n.height = (height > 0).then_some(height);
+                if n.width.is_some() {
+                    n.fill = false;
+                }
+            }
+            if ui.checkbox(&mut n.fill, "На всю ширину").changed() && n.fill {
+                n.width = None;
+            }
         });
         ui.add_space(8.);
         ui.horizontal(|ui| {
@@ -444,6 +465,9 @@ pub(super) fn grouping(ui: &mut Ui, amount: &mut usize) -> Option<Option<studio_
                 }
             }
         });
+    }
+    if ui.add(button("Canvas", BLUE, TINT, 108.)).clicked() {
+        action = Some(Some(Canvas(0, 240)));
     }
     if ui.button("Снять группировку").clicked() {
         action = Some(None);
