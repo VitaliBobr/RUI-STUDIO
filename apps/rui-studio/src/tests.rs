@@ -747,7 +747,7 @@ fn verify_shortcut_does_not_save_or_build() -> Result<(), Box<dyn std::error::Er
 #[test]
 fn rust_completion_in_editor_inserts_call_and_keeps_caret_in_arguments()
 -> Result<(), Box<dyn std::error::Error>> {
-    for experimental in [false, true] {
+    for cosmic in [true, false] {
         let path = std::env::temp_dir().join(format!("rui-completion-{}.rui", std::process::id()));
         let doc = Document::open(&path, TEMPLATE)?;
         let mut h = harness(doc);
@@ -756,10 +756,11 @@ fn rust_completion_in_editor_inserts_call_and_keeps_caret_in_arguments()
             .doc
             .edit_rust("fn greet(person: &str) {}\nfn demo() {\n    gre".into());
         h.run();
-        if experimental {
-            h.get_by_label("Cosmic · эксперимент").click();
+        assert!(h.state().cosmic.is_some());
+        if !cosmic {
+            h.get_by_label("Cosmic Text").click();
             h.run();
-            assert!(h.state().cosmic.is_some());
+            assert!(h.state().cosmic.is_none());
         }
         h.get_by_label("Код обработчиков Rust").click();
         h.run();
@@ -773,13 +774,19 @@ fn rust_completion_in_editor_inserts_call_and_keeps_caret_in_arguments()
         h.event(egui::Event::Text("\"Анна\"".into()));
         h.run();
         assert!(h.state().doc.current.rust.ends_with("greet(\"Анна\")"));
-        if experimental {
+        if cosmic {
+            h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::Z);
+            h.run();
+            assert!(h.state().doc.current.rust.ends_with("greet()"));
+            h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::Y);
+            h.run();
+            assert!(h.state().doc.current.rust.ends_with("greet(\"Анна\")"));
             h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::A);
             h.run();
             h.event(egui::Event::Paste("// тест ё\r\nfn main() {}\r\n".into()));
             h.run();
             assert_eq!(h.state().doc.current.rust, "// тест ё\nfn main() {}\n");
-            h.get_by_label("Cosmic · эксперимент").click();
+            h.get_by_label("Cosmic Text").click();
             h.run();
             assert!(h.state().cosmic.is_none());
             assert_eq!(h.state().doc.current.rust, "// тест ё\nfn main() {}\n");
@@ -1031,7 +1038,7 @@ pub(super) fn measure_editor(
     for lines in [1000, 8000] {
         for cosmic in [false, true] {
             if h.state().cosmic.is_some() != cosmic {
-                h.get_by_label("Cosmic · эксперимент").click();
+                h.get_by_label("Cosmic Text").click();
                 h.run();
             }
             let source = format!(

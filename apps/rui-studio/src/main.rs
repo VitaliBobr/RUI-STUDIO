@@ -61,7 +61,7 @@ enum Drag {
     Palette(Kind),
 }
 struct Studio {
-    cosmic: Option<editor::Experimental>,
+    cosmic: Option<editor::Cosmic>,
     tools: actions::Tools,
     doc: Document,
     builds: build::Builds,
@@ -89,7 +89,7 @@ impl Studio {
     fn new(doc: Document) -> Self {
         Self {
             tools: Default::default(),
-            cosmic: None,
+            cosmic: Some(Default::default()),
             preview: Preview::from_plan(&doc.current.draft.plan),
             tab: if doc.current.valid() {
                 Tab::Design

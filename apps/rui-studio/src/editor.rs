@@ -1,8 +1,8 @@
-mod experimental;
+mod cosmic;
 use super::*;
+pub(super) use cosmic::Cosmic;
 use egui::text::{CCursor, CCursorRange, LayoutJob};
 use egui::{Key, Modifiers, TextBuffer, TextEdit, TextFormat};
-pub(super) use experimental::Experimental;
 use std::sync::Arc;
 use studio_core::completion;
 const BACK: C = C::from_rgb(24, 33, 52);
@@ -358,14 +358,14 @@ impl Studio {
                 }
                 if rust {
                     ui.label(text("  /  Rust 2024", 13., LINE));
-                    let mut enabled = self.cosmic.is_some();
-                    if ui
-                        .checkbox(&mut enabled, text("Cosmic · эксперимент", 13., BASE))
-                        .changed()
-                    {
-                        self.cosmic = enabled.then(Experimental::default);
-                        self.editor_epoch = self.editor_epoch.wrapping_add(1);
-                    }
+                }
+                let mut enabled = self.cosmic.is_some();
+                if ui
+                    .checkbox(&mut enabled, text("Cosmic Text", 13., BASE))
+                    .changed()
+                {
+                    self.cosmic = enabled.then(Cosmic::default);
+                    self.editor_epoch = self.editor_epoch.wrapping_add(1);
                 }
             });
             if let Some(path) = analyzer_path {
@@ -452,7 +452,7 @@ impl Studio {
             ui.visuals_mut().override_text_color = Some(BASE);
             let mut area = egui::ScrollArea::both()
                 .id_salt(("editor", rust))
-                .animated(!(rust && self.cosmic.is_some()))
+                .animated(self.cosmic.is_none())
                 .auto_shrink([false, false]);
             if let Some(line) = self.jump {
                 area = area.vertical_scroll_offset((line.saturating_sub(4) * 21) as f32);
@@ -466,6 +466,40 @@ impl Studio {
                     let mut completion = ui
                         .data_mut(|d| d.get_temp::<CompletionUi>(completion_id))
                         .unwrap_or_default();
+                    if self.cosmic.is_some() && ui.memory(|m| m.has_focus(id)) {
+                        let shortcut = ui.input_mut(|i| {
+                            for modifier in [Modifiers::COMMAND, Modifiers::CTRL] {
+                                if i.consume_key(modifier | Modifiers::SHIFT, Key::Z)
+                                    || i.consume_key(modifier, Key::Y)
+                                {
+                                    return Some(true);
+                                }
+                                if i.consume_key(modifier, Key::Z) {
+                                    return Some(false);
+                                }
+                            }
+                            None
+                        });
+                        if let Some(redo) = shortcut {
+                            if redo {
+                                self.doc.redo();
+                            } else {
+                                self.doc.undo();
+                            }
+                            self.tools.clear();
+                            self.reset_preview();
+                            self.reflect();
+                            self.line = None;
+                            self.jump = None;
+                            code = if rust {
+                                self.doc.current.rust.clone()
+                            } else {
+                                self.doc.current.source.clone()
+                            };
+                            completion = CompletionUi::default();
+                            ui.ctx().request_repaint();
+                        }
+                    }
                     let keys = completion.keys(ui, id);
                     // Popup clicks select a suggestion rather than blurring the editor.
                     let popup_click = completion.popup.is_some_and(|rect| {
@@ -480,8 +514,30 @@ impl Studio {
                             o.input_options.surrender_focus_on = egui::SurrenderFocusOn::Never
                         });
                     }
-                    if rust && let Some(engine) = &mut self.cosmic {
-                        let view = engine.show(ui, id, &mut code, self.jump.take(), &diagnostics);
+                    if let Some(cosmic) = &mut self.cosmic {
+                        let engine = if rust {
+                            &mut cosmic.rust
+                        } else {
+                            &mut cosmic.rui
+                        };
+                        let marks = cosmic::Marks {
+                            rust,
+                            diagnostics: &diagnostics,
+                            error: if rust {
+                                None
+                            } else {
+                                self.doc.current.error.as_ref().map(|e| e.line)
+                            },
+                            active: self.line,
+                        };
+                        let view = engine.show(
+                            ui,
+                            id,
+                            &mut code,
+                            self.jump.take(),
+                            marks,
+                            &mut cosmic.fonts,
+                        );
                         changed = view.changed;
                         if popup_click {
                             ui.ctx().options_mut(|o| {
@@ -502,7 +558,7 @@ impl Studio {
                                 rust,
                                 plan: &self.doc.current.draft.plan,
                                 rust_source: &self.doc.current.rust,
-                                analyzer: self.analyzer.as_ref(),
+                                analyzer: self.analyzer.as_ref().filter(|_| rust),
                                 edited: changed,
                             },
                         ) {

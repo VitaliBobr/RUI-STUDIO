@@ -11,9 +11,21 @@ pub(in crate::editor) struct View {
     pub cursor: Option<CCursor>,
     pub rect: Rect,
 }
-pub(crate) struct Experimental {
+#[derive(Default)]
+pub(crate) struct Cosmic {
+    pub(super) rust: BufferState,
+    pub(super) rui: BufferState,
+    pub(super) fonts: Option<FontSystem>,
+}
+pub(super) struct Marks<'a> {
+    pub rust: bool,
+    pub diagnostics: &'a [analyzer::Diagnostic],
+    pub error: Option<usize>,
+    pub active: Option<usize>,
+}
+pub(super) struct BufferState {
     editor: Editor<'static>,
-    fonts: Option<FontSystem>,
+
     source: String,
     starts: Vec<usize>,
     follow: bool,
@@ -29,11 +41,11 @@ fn buffer(s: &str) -> Editor<'static> {
     );
     Editor::new(b)
 }
-impl Default for Experimental {
+impl Default for BufferState {
     fn default() -> Self {
         Self {
             editor: buffer(""),
-            fonts: None,
+
             source: String::new(),
             starts: vec![0],
             follow: false,
@@ -43,7 +55,7 @@ impl Default for Experimental {
 fn byte(s: &str, index: usize) -> usize {
     s.char_indices().nth(index).map_or(s.len(), |(i, _)| i)
 }
-impl Experimental {
+impl BufferState {
     fn index(&mut self, s: &str) {
         self.source.clear();
         self.source.push_str(s);
@@ -71,7 +83,7 @@ impl Experimental {
         self.editor.set_cursor(self.at(byte(s, caret)));
         self.follow = true;
     }
-    fn input(&mut self, ui: &Ui, ev: egui::Event) -> bool {
+    fn input(&mut self, ui: &Ui, ev: egui::Event, fonts: &mut Option<FontSystem>) -> bool {
         use egui::Event;
         let e = &mut self.editor;
         let action = match ev {
@@ -148,7 +160,7 @@ impl Experimental {
             _ => return false,
         };
         let edit = !matches!(action, Action::Motion(_) | Action::Escape);
-        e.action(self.fonts.get_or_insert_with(embedded_fonts), action);
+        e.action(fonts.get_or_insert_with(embedded_fonts), action);
         edit
     }
     pub(super) fn show(
@@ -157,10 +169,30 @@ impl Experimental {
         id: egui::Id,
         code: &mut String,
         jump: Option<usize>,
-        diagnostics: &[analyzer::Diagnostic],
+        marks: Marks<'_>,
+        fonts: &mut Option<FontSystem>,
     ) -> View {
         if self.source != *code {
-            self.reset(code, 0);
+            let caret = if self.source.is_empty() {
+                0
+            } else {
+                let prefix = self
+                    .source
+                    .chars()
+                    .zip(code.chars())
+                    .take_while(|(a, b)| a == b)
+                    .count();
+                let suffix = self
+                    .source
+                    .chars()
+                    .rev()
+                    .zip(code.chars().rev())
+                    .take(code.chars().count().min(self.source.chars().count()) - prefix)
+                    .take_while(|(a, b)| a == b)
+                    .count();
+                code.chars().count() - suffix
+            };
+            self.reset(code, caret);
         }
         let origin = ui.cursor().min;
         let clip = ui.clip_rect();
@@ -176,7 +208,7 @@ impl Experimental {
         } else if ui.memory(|m| m.has_focus(id)) {
             for event in ui.input(|i| i.events.clone()) {
                 let prev = self.editor.cursor();
-                dirty |= self.input(ui, event);
+                dirty |= self.input(ui, event, fonts);
                 self.follow |= dirty || prev != self.editor.cursor();
             }
         }
@@ -206,7 +238,7 @@ impl Experimental {
         let end = (first + (clip.height() / ROW).ceil() as usize + 4).min(self.starts.len());
         let start = self.start(first);
         let slice = code.get(start..self.start(end)).unwrap_or_default();
-        let galley = colorize(ui, &slice, true);
+        let galley = colorize(ui, &slice, marks.rust);
         let pos = origin + vec2(0., first as f32 * ROW);
         let size = vec2(
             ui.available_width().max(galley.size().x + 14.),
@@ -270,13 +302,20 @@ impl Experimental {
             }
         }
         for i in first..end {
-            let error = diagnostics.iter().any(|d| d.line == i + 1 && d.error);
+            let error = marks.error == Some(i + 1)
+                || marks.diagnostics.iter().any(|d| d.line == i + 1 && d.error);
             painter.text(
                 origin + vec2(-17., i as f32 * ROW + 2.),
                 Align2::RIGHT_TOP,
                 (i + 1).to_string(),
                 FontId::monospace(13.),
-                if error { C::LIGHT_RED } else { LINE },
+                if error {
+                    C::LIGHT_RED
+                } else if marks.active == Some(i + 1) {
+                    WHITE
+                } else {
+                    LINE
+                },
             );
         }
         let c = self.editor.cursor();
