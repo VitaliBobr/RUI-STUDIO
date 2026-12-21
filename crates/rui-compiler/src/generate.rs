@@ -43,6 +43,10 @@ pub fn generate(source: &str) -> Result<String, Diagnostic> {
         let typed = n.typed;
         let on_change = binding(n.on_change.as_ref());
         let on_submit = binding(n.on_submit.as_ref());
+        let flags = format!(
+            "enabled:{},visible:{},font_size:{:?}",
+            n.enabled, n.visible, n.font_size
+        );
         let geometry = format!(
             "canvas:{},x:{},y:{},width:{:?},height:{:?},color:{:?},background:{:?},radius:{:?}",
             n.canvas, n.x, n.y, n.width, n.height, n.color, n.background, n.radius
@@ -50,7 +54,7 @@ pub fn generate(source: &str) -> Result<String, Diagnostic> {
         let fill = n.fill;
         let value = n.value;
         nodes += &format!(
-            "rui_model::Node {{kind:rui_model::Kind::{kind},name:{name},text:{text},placeholder:{hint},value:{value},fill:{fill},{geometry},typed:{typed},handler:{handler},on_change:{on_change},on_submit:{on_submit}}},\n"
+            "rui_model::Node {{kind:rui_model::Kind::{kind},name:{name},text:{text},placeholder:{hint},value:{value},fill:{fill},{geometry},{flags},typed:{typed},handler:{handler},on_change:{on_change},on_submit:{on_submit}}},\n"
         );
         if let Some(id) = &n.name {
             fields += &format!("pub {id}:rui_runtime::{kind},\n");

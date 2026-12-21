@@ -7,6 +7,7 @@ pub const MAX_SOURCE: usize = 256 * 1024;
 pub enum Kind {
     Label,
     TextBox,
+    PasswordBox,
     ComboBox,
     RadioButton,
     Image,
@@ -20,6 +21,7 @@ impl Kind {
     pub fn name(self) -> &'static str {
         match self {
             Self::Label => "Label",
+            Self::PasswordBox => "PasswordBox",
             Self::TextBox => "TextBox",
             Self::Checkbox => "Checkbox",
             Self::Slider => "Slider",
@@ -62,6 +64,9 @@ pub struct Node {
     pub placeholder: String,
     pub value: u8,
     pub fill: bool,
+    pub enabled: bool,
+    pub visible: bool,
+    pub font_size: Option<u8>,
     pub canvas: bool,
     pub x: i16,
     pub y: i16,
@@ -105,6 +110,9 @@ impl Node {
             placeholder: String::new(),
             value: 0,
             fill: false,
+            enabled: true,
+            visible: true,
+            font_size: None,
             canvas: false,
             x: 0,
             y: 0,

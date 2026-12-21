@@ -3,6 +3,7 @@ use super::*;
 fn icon(kind: Kind) -> (&'static str, C) {
     match kind {
         Kind::Label => ("T", C::from_rgb(112, 69, 199)),
+        Kind::PasswordBox => ("*", BLUE),
         Kind::TextBox => ("I", C::from_rgb(10, 131, 116)),
         Kind::Checkbox => ("C", BLUE),
         Kind::Slider => ("S", BLUE),
@@ -176,6 +177,7 @@ pub(super) fn tree(
             Kind::ComboBox,
             Kind::RadioButton,
             Kind::Image,
+            Kind::PasswordBox,
         ] {
             let response = row(ui, k, k.name(), false, true);
             if response.drag_started() {
@@ -270,6 +272,7 @@ pub(super) fn inspector(
                             .accessible_name("Индекс");
                     });
                 }
+                Kind::PasswordBox => {}
                 Kind::Image => image_input(ui, &mut n.text),
                 _ => input(ui, "Текст", &mut n.text),
             }
@@ -282,17 +285,22 @@ pub(super) fn inspector(
                 ui.spacing_mut().slider_width = 90.;
                 ui.add(egui::Slider::new(&mut n.value, 0..=100).text("Старт"));
             }
-            if n.kind == Kind::TextBox {
+            if matches!(n.kind, Kind::TextBox | Kind::PasswordBox) {
                 input(ui, "Подсказка", &mut n.placeholder);
             }
             if matches!(
                 n.kind,
-                Kind::TextBox | Kind::Checkbox | Kind::Slider | Kind::ComboBox | Kind::RadioButton
+                Kind::TextBox
+                    | Kind::PasswordBox
+                    | Kind::Checkbox
+                    | Kind::Slider
+                    | Kind::ComboBox
+                    | Kind::RadioButton
             ) && event_binding(ui, "on_change", "ChangeEvent", &mut n.on_change)
             {
                 *event_method = Some((i, EventKind::Change));
             }
-            if n.kind == Kind::TextBox
+            if matches!(n.kind, Kind::TextBox | Kind::PasswordBox)
                 && event_binding(ui, "on_submit", "SubmitEvent", &mut n.on_submit)
             {
                 *event_method = Some((i, EventKind::Submit));
@@ -320,6 +328,24 @@ pub(super) fn inspector(
                     .clicked()
                 {
                     *method = Some(i);
+                }
+            }
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut n.visible, "Виден");
+                ui.checkbox(&mut n.enabled, "Доступен");
+            });
+            if matches!(n.kind, Kind::Label | Kind::Button) {
+                ui.horizontal(|ui| {
+                    ui.label("Шрифт");
+                    let size = n.font_size.unwrap_or(16);
+                    let mut value = size;
+                    if ui.add(egui::DragValue::new(&mut value).range(1..=96)).changed() {
+                        n.font_size = Some(value);
+                    }
+                });
+                tint(ui, "Текст", &mut n.color, if n.kind == Kind::Button { WHITE } else { INK });
+                if n.kind == Kind::Button {
+                    tint(ui, "Фон", &mut n.background, BLUE);
                 }
             }
             if n.canvas {
@@ -519,4 +545,20 @@ fn image_input(ui: &mut Ui, hex: &mut String) {
         ui.label(&msg);
     }
     ui.data_mut(|d| d.insert_temp(id, (path, msg)));
+}
+
+fn tint(ui: &mut Ui, label: &str, value: &mut Option<u32>, default: C) {
+    ui.horizontal(|ui| {
+        ui.label(label);
+        let mut color = value.map_or(default, |rgb| {
+            let [_, r, g, b] = rgb.to_be_bytes();
+            C::from_rgb(r, g, b)
+        });
+        if ui.color_edit_button_srgba(&mut color).changed() {
+            *value = Some(u32::from_be_bytes([0, color.r(), color.g(), color.b()]));
+        }
+        if ui.small_button("Сброс").clicked() {
+            *value = None;
+        }
+    });
 }

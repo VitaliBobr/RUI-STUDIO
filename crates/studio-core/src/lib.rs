@@ -22,6 +22,7 @@ impl Draft {
             return;
         }
         let prefix = match kind {
+            Kind::PasswordBox => "password",
             Kind::TextBox => "input",
             Kind::Label => "label",
             Kind::Slider => "slider",
@@ -43,7 +44,7 @@ impl Draft {
         let mut n = Node::new(kind);
         n.name = Some(name);
         match kind {
-            Kind::TextBox => {
+            Kind::TextBox | Kind::PasswordBox => {
                 n.fill = true;
                 n.placeholder = "Введите текст".into();
             }
@@ -399,12 +400,13 @@ impl Document {
                 EventKind::Change => matches!(
                     n.kind,
                     Kind::TextBox
+                        | Kind::PasswordBox
                         | Kind::Checkbox
                         | Kind::Slider
                         | Kind::ComboBox
                         | Kind::RadioButton
                 ),
-                EventKind::Submit => n.kind == Kind::TextBox,
+                EventKind::Submit => matches!(n.kind, Kind::TextBox | Kind::PasswordBox),
             })
             .ok_or_else(|| io::Error::other("Выберите элемент, поддерживающий событие"))?;
         let (name, typed) = if let Some((name, typed)) = node.event(event) {

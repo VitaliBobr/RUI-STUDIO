@@ -23,6 +23,7 @@ macro_rules! text_field {
 }
 text_field!(Label);
 text_field!(TextBox);
+text_field!(PasswordBox);
 text_field!(Button);
 macro_rules! control {
     ($kind:ident,$limit:literal) => {
@@ -338,7 +339,7 @@ impl Pending {
                     }
                 };
                 Some((as_value(previous), as_value(actual)))
-            } else if n.kind == Kind::TextBox
+            } else if matches!(n.kind, Kind::TextBox | Kind::PasswordBox)
                 && let Some(text) = self.edits.get(&key)
             {
                 let previous = n
@@ -368,6 +369,11 @@ impl Pending {
                 && let Some((previous, value)) = before_after
                 && previous != value
             {
+                let (previous, value) = if n.kind == Kind::PasswordBox {
+                    (ChangeValue::Text(String::new()), ChangeValue::Text(String::new()))
+                } else {
+                    (previous, value)
+                };
                 events.push((
                     binding.handler.clone(),
                     FormEvent::Change(ChangeEvent {
@@ -380,7 +386,8 @@ impl Pending {
             nodes.insert(key, n);
         }
         for (frame, input, sender) in self.submits {
-            if let Some(n) = nodes.get(&sender).filter(|n| n.kind == Kind::TextBox)
+            if let Some(n) = nodes.get(&sender)
+                && matches!(n.kind, Kind::TextBox | Kind::PasswordBox)
                 && let Some(binding) = &n.on_submit
             {
                 let text = n
@@ -394,7 +401,11 @@ impl Pending {
                     binding.handler.clone(),
                     FormEvent::Submit(SubmitEvent {
                         sender,
-                        text,
+                        text: if n.kind == Kind::PasswordBox {
+                            String::new()
+                        } else {
+                            text
+                        },
                         frame,
                         input,
                     }),

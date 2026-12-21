@@ -122,15 +122,24 @@ pub fn format_plan(plan: &FormPlan) -> String {
                 if let Some(h) = node.height {
                     s.push_str(&format!(" height={h}"));
                 }
-                if let Some(rgb) = node.color {
-                    s.push_str(&format!(" color=#{rgb:06X}"));
-                }
-                if let Some(rgb) = node.background {
-                    s.push_str(&format!(" background=#{rgb:06X}"));
-                }
-                if let Some(radius) = node.radius {
-                    s.push_str(&format!(" radius={radius}"));
-                }
+            }
+            if !node.visible {
+                s.push_str(" visible=false");
+            }
+            if !node.enabled {
+                s.push_str(" enabled=false");
+            }
+            if let Some(size) = node.font_size {
+                s.push_str(&format!(" font_size={size}"));
+            }
+            if let Some(rgb) = node.color {
+                s.push_str(&format!(" color=#{rgb:06X}"));
+            }
+            if let Some(rgb) = node.background {
+                s.push_str(&format!(" background=#{rgb:06X}"));
+            }
+            if let Some(radius) = node.radius {
+                s.push_str(&format!(" radius={radius}"));
             }
             if node.fill {
                 s.push_str(" width=fill");

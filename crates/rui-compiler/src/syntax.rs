@@ -210,14 +210,14 @@ impl<'a> Element<'a> {
     }
     fn node(&self, canvas: bool) -> Result<Node> {
         let check = |keys: &[&str]| {
-            if !canvas {
-                return self.check(keys);
-            }
             let mut allowed = keys.to_vec();
-            allowed.extend(["x", "y", "height"]);
+            allowed.extend(["enabled", "visible"]);
+            if canvas {
+                allowed.extend(["x", "y", "height"]);
+            }
             match self.tag.raw {
-                "Button" => allowed.extend(["background", "color", "radius"]),
-                "Label" => allowed.push("color"),
+                "Button" => allowed.extend(["background", "color", "radius", "font_size"]),
+                "Label" => allowed.extend(["color", "font_size"]),
                 _ => {}
             }
             self.check(&allowed)
@@ -243,6 +243,10 @@ impl<'a> Element<'a> {
             "Label" => {
                 check(&["text", "width"])?;
                 Kind::Label
+            }
+            "PasswordBox" => {
+                check(&["placeholder", "width", "on_change", "on_submit"])?;
+                Kind::PasswordBox
             }
             "TextBox" => {
                 check(&["text", "placeholder", "width", "on_change", "on_submit"])?;
@@ -270,6 +274,27 @@ impl<'a> Element<'a> {
             }
         };
         let mut node = Node::new(kind);
+        let flag = |key| {
+            self.value(key).map_or(Ok(true), |t| match t.raw {
+                "true" => Ok(true),
+                "false" => Ok(false),
+                _ => Err(t.fail("E022", "Ожидается true или false")),
+            })
+        };
+        node.enabled = flag("enabled")?;
+        node.visible = flag("visible")?;
+        node.color = self.rgb("color")?;
+        node.background = self.rgb("background")?;
+        if self.value("radius").is_some() {
+            node.radius = Some(self.number("radius")?);
+        }
+        if let Some(t) = self.value("font_size") {
+            let size = self.number("font_size")?;
+            if size == 0 {
+                return Err(t.fail("E022", "Размер шрифта должен быть положительным"));
+            }
+            node.font_size = Some(size);
+        }
         node.name = self.name.as_ref().map(|t| t.raw.to_owned());
         node.text = self
             .value("text")
@@ -339,12 +364,7 @@ impl<'a> Element<'a> {
             node.canvas = true;
             node.x = coordinate("x")?;
             node.y = coordinate("y")?;
-            node.color = self.rgb("color")?;
-            node.background = self.rgb("background")?;
-            node.radius = self
-                .value("radius")
-                .map(|_| self.number("radius"))
-                .transpose()?;
+
             if !self.value("height").is_some_and(|t| t.raw == "auto") {
                 node.height = self.extent("height")?;
             }
@@ -675,6 +695,25 @@ impl Edits {
             } else {
                 self.prop(e, "value", Some(new.value.to_string()));
             }
+        }
+        if old.enabled != new.enabled {
+            self.prop(e, "enabled", Some(new.enabled.to_string()));
+        }
+        if old.visible != new.visible {
+            self.prop(e, "visible", Some(new.visible.to_string()));
+        }
+        if old.font_size != new.font_size {
+            self.prop(e, "font_size", new.font_size.map(|n| n.to_string()));
+        }
+        if old.radius != new.radius {
+            self.prop(e, "radius", new.radius.map(|n| n.to_string()));
+        }
+        if old.color != new.color {
+            self.prop(e, "color", new.color.map(|n| format!("#{n:06X}")));
+        }
+        if old.background != new.background {
+            let value = new.background.map(|n| format!("#{n:06X}"));
+            self.prop(e, "background", value);
         }
         if old.x != new.x {
             self.prop(e, "x", Some(new.x.to_string()));
@@ -1068,9 +1107,6 @@ pub fn regroup(
             let from = index.checked_sub(first).ok_or_else(ambiguous)?;
             for (offset, item) in parent.children.iter().enumerate() {
                 let n = expected.get_mut(from + offset).ok_or_else(ambiguous)?;
-                if n.background.is_some() || n.color.is_some() || n.radius.is_some() {
-                    return Err(item.tag.fail("G005", "Сначала уберите оформление Canvas"));
-                }
                 n.canvas = false;
                 n.x = 0;
                 n.y = 0;

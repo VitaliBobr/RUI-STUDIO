@@ -58,7 +58,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
         // This smoke check inspects paint commands without uploading textures.
         output.textures_delta.clear();
-        if count != app.form.plan.children.len() || output.shapes.is_empty() {
+        if count != app.form.plan.children.iter().filter(|n| n.visible).count() || output.shapes.is_empty() {
             return Err("Пустой кадр".into());
         }
         println!(
