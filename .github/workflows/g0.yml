@@ -23,6 +23,24 @@ jobs:
         run: |
           rustup component add rust-analyzer rust-src
           cargo test --release --locked -p rui-studio analyzer_ui_tests:: -- --ignored --nocapture
+      - name: Render Studio completion and Grid screenshots
+        env:
+          MESA_SHADER_CACHE_DISABLE: "true"
+        run: |
+          if ! compgen -G '/usr/share/vulkan/icd.d/*lvp*' > /dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers
+          fi
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/rui-runtime"
+          export RUI_VISUAL_OUTPUT="$RUNNER_TEMP/rui-visual"
+          mkdir -m 700 -p "$XDG_RUNTIME_DIR"
+          cargo test --release --locked -p rui-studio tests::completion_screenshots -- --ignored --exact
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: rui-studio-visual-check
+          path: ${{ runner.temp }}/rui-visual/*.png
+          if-no-files-found: error
+          retention-days: 7
   windows:
     runs-on: windows-2025
     timeout-minutes: 35
