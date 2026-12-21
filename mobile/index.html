@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="manifest" href="manifest.webmanifest">
+<title>RUI Mobile</title>
+<style>
+*{box-sizing:border-box}body{font:16px system-ui;margin:auto;padding:16px;max-width:760px;background:#eff3fa;color:#172237}button,select{min-height:44px;padding:8px 14px;font:inherit;border:1px solid #aebbd3;border-radius:8px;background:white;color:inherit}textarea{width:100%;min-height:36vh;font:15px monospace;padding:12px;border:1px solid #aebbd3;border-radius:8px;tab-size:4}section{margin:16px 0}nav{display:flex;flex-wrap:wrap;gap:6px}pre{white-space:pre-wrap;overflow-wrap:anywhere}button:focus-visible,textarea:focus-visible{outline:2px solid #3055cf}
+</style>
+<style>
+.editor{position:relative;background:white;border-radius:8px;overflow:hidden}
+.editor pre,.editor textarea{font:15px/1.5 monospace;letter-spacing:normal;tab-size:4;padding:12px;margin:0;white-space:pre;overflow:auto;overflow-wrap:normal}
+.editor pre{position:absolute;inset:0;pointer-events:none;border:1px solid transparent;color:#172237}
+.editor textarea{position:relative;background:transparent;color:transparent;caret-color:#172237;display:block;resize:vertical}
+.editor textarea::selection{background:#96baff70;color:transparent}
+.tok-string{color:#19704c}.tok-comment{color:#68758a}.tok-key{color:#5633b2;font-weight:600}.tok-num{color:#a34813}
+#suggestions{display:flex;flex-wrap:wrap;gap:4px}#suggestions button{font:14px monospace}
+</style>
+<h1>RUI Mobile</h1>
+<p id="status" role="status"></p>
+<nav><button id="undo">Отменить</button><button id="redo">Повторить</button><button id="export">Экспорт ZIP</button><button id="backup">Сохранить черновик</button><label> <input id="import" type="file" accept=".json,application/json" hidden><button id="open">Открыть архив проекта</button></label></nav>
+<section><label for="rui">Разметка RUI</label><textarea id="rui" spellcheck="false"></textarea></section>
+<section><label for="rust">Код Rust</label><textarea id="rust" spellcheck="false"></textarea></section>
+<section><div id="suggestions" aria-label="Подсказки кода"></div><small>Подсказки появляются при вводе. Tab вставляет первую подсказку.</small></section>
+<section><h2>Компоненты</h2><nav id="palette"></nav><pre id="tree"></pre></section>
+<section><h2>Очередь сборки</h2><select id="target" aria-label="Цель"><option>android</option><option>linux</option><option>windows</option></select> <button id="queue">Добавить ревизию</button> <button id="jobs">Экспорт очереди</button><pre id="list"></pre></section>
+<section><h2>Сборочный сервер</h2>
+<label>Токен <input id="token" type="password" autocomplete="off"></label>
+<button id="send">Отправить очередь</button> <button id="refresh">Обновить статус</button>
+<p>Сборка Linux и Windows требует настроенного сервера. Упаковка Android пока недоступна.</p>
+<pre id="buildlog" aria-live="polite"></pre><nav id="artifacts"></nav>
+</section>
+<script src="app.js"></script>
+<script>if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js");</script>
+</html>

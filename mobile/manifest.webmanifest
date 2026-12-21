@@ -1,0 +1,8 @@
+{
+  "name": "RUI Mobile",
+  "short_name": "RUI",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#eff3fa",
+  "theme_color": "#eff3fa"
+}
