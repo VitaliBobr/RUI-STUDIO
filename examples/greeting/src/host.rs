@@ -53,9 +53,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let ctx = egui::Context::default();
         rui_egui::configure(&ctx);
         let mut count = 0;
-        let output = ctx.run_ui(Default::default(), |ui| {
+        let mut output = ctx.run_ui(Default::default(), |ui| {
             count = app.draw(ui).bounds.len();
         });
+        // This smoke check inspects paint commands without uploading textures.
+        output.textures_delta.clear();
         if count != app.form.plan.children.len() || output.shapes.is_empty() {
             return Err("Пустой кадр".into());
         }

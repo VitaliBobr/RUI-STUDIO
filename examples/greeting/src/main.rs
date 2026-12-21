@@ -16,7 +16,9 @@ mod tests {
             events,
             ..Default::default()
         };
-        let _ = ctx.run_ui(input, |ui| painted = app.draw(ui));
+        let mut output = ctx.run_ui(input, |ui| painted = app.draw(ui));
+        // Headless input tests do not have a renderer to upload egui textures.
+        output.textures_delta.clear();
         painted
     }
     fn click(ctx: &Context, app: &mut App, pos: Pos2) {
@@ -87,7 +89,7 @@ fn preview_matches_generated_plan() {
         let ctx = egui::Context::default();
         rui_egui::configure(&ctx);
         let mut result = Vec::new();
-        let _ = ctx.run_ui(Default::default(), |ui| {
+        let mut output = ctx.run_ui(Default::default(), |ui| {
             ui.set_width(412.);
             result = rui_egui::column(
                 ui,
@@ -99,6 +101,7 @@ fn preview_matches_generated_plan() {
             )
             .bounds;
         });
+        output.textures_delta.clear();
         result
     };
     let live = render(&form.ui, Mode::Live);

@@ -548,7 +548,7 @@ fn audit_r08_user_input() -> Result<(), Box<dyn std::error::Error>> {
                 });
             }
         }
-        let _ = ctx.run_ui(raw, |ui| {
+        let mut output = ctx.run_ui(raw, |ui| {
             let painted = rui_egui::column(
                 ui,
                 &plan,
@@ -561,6 +561,8 @@ fn audit_r08_user_input() -> Result<(), Box<dyn std::error::Error>> {
                 pos = r.center();
             }
         });
+        // The input audit has no renderer, so discard uploads deliberately.
+        output.textures_delta.clear();
     }
     let calls = events.commit(
         &plan,
