@@ -936,3 +936,22 @@ fn canvas_move_resize_and_undo() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(h.state().doc.current.source, source);
     Ok(())
 }
+
+#[test]
+fn password_is_masked_in_events() -> Result<(), Box<dyn std::error::Error>> {
+    use rui_runtime::{Fields, FormEvent};
+    let source = "Window Demo { PasswordBox pin on_change=edit(event) on_submit=send(event) }";
+    let plan = studio_core::parse(source)?;
+    let key = plan.key(0).ok_or("pin")?;
+    let mut fields = Preview::from_plan(&plan);
+    let mut pending = Pending::default();
+    pending.edit(key.clone(), "private-test-value".into());
+    pending.submit(1, 0, key);
+    let events = pending.dispatch_events(&plan, &mut fields, &mut Anonymous::default());
+    assert_eq!(fields.get("pin"), Some("private-test-value"));
+    assert_eq!(events.len(), 2);
+    assert!(matches!(events.last(), Some((_, FormEvent::Submit(_)))));
+    assert!(!format!("{events:?}").contains("private-test-value"));
+    assert!(studio_core::parse("Window Demo { PasswordBox pin text=\"x\" }").is_err());
+    Ok(())
+}

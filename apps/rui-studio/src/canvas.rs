@@ -282,14 +282,33 @@ fn edit_canvas(ui: &Ui, draft: &mut Draft, hits: &[egui::Response]) {
         if draft.selected != Some(i) {
             continue;
         }
-        let grip = Rect::from_center_size(rect.right_bottom(), vec2(12., 12.));
-        let handle = ui
-            .interact(grip, hit.id.with("resize"), egui::Sense::drag())
-            .on_hover_and_drag_cursor(egui::CursorIcon::ResizeNwSe)
-            .accessible_name("Изменить размер Canvas");
-        ui.painter().rect_filled(grip, 2, BLUE);
-        let resize = handle.dragged() || handle.drag_stopped();
-        let response = if resize { &handle } else { hit };
+        let mut response = hit.clone();
+        let mut axis = vec2(0., 0.);
+        for x in -1..=1 {
+            for y in -1..=1 {
+                if x == 0 && y == 0 {
+                    continue;
+                }
+                let dir = vec2(x as f32, y as f32);
+                let center = rect.center() + rect.size() * dir * 0.5;
+                let grip = Rect::from_center_size(center, vec2(10., 10.));
+                let cursor = match (x, y) {
+                    (0, _) => egui::CursorIcon::ResizeVertical,
+                    (_, 0) => egui::CursorIcon::ResizeHorizontal,
+                    _ if x == y => egui::CursorIcon::ResizeNwSe,
+                    _ => egui::CursorIcon::ResizeNeSw,
+                };
+                let handle = ui
+                    .interact(grip, hit.id.with(("resize", x, y)), egui::Sense::drag())
+                    .on_hover_and_drag_cursor(cursor)
+                    .accessible_name("Изменить размер Canvas");
+                ui.painter().rect_filled(grip, 2, BLUE);
+                if handle.dragged() || handle.drag_stopped() {
+                    response = handle;
+                    axis = dir;
+                }
+            }
+        }
         let id = response.id.with("origin");
         if response.drag_started()
             && let Some(start) = ui.input(|input| input.pointer.press_origin())
@@ -310,21 +329,49 @@ fn edit_canvas(ui: &Ui, draft: &mut Draft, hits: &[egui::Response]) {
         let Some(pos) = ui.input(|input| input.pointer.interact_pos()) else {
             continue;
         };
-        let delta = pos - start;
-        let mut target = rect;
-        if resize {
-            let size = (rect.size() + delta).clamp(vec2(24., 16.), vec2(8192., 8192.));
-            target = Rect::from_min_size(rect.min, size);
-            if stop {
+        let mut delta = pos - start;
+        let origin = vec2(f32::from(node.x), f32::from(node.y));
+        if ui.input(|input| input.modifiers.shift) {
+            let anchor = origin + rect.size() * axis.max(vec2(0., 0.));
+            let snap = |p: f32| (p / 8.).round() * 8.;
+            delta.x = snap(anchor.x + delta.x) - anchor.x;
+            delta.y = snap(anchor.y + delta.y) - anchor.y;
+        }
+        let mut target = rect.translate(delta);
+        if axis != vec2(0., 0.) {
+            let size = (rect.size() + delta * axis).clamp(vec2(24., 16.), vec2(8192., 8192.));
+            let shift = (size - rect.size()) * axis.min(vec2(0., 0.));
+            target = Rect::from_min_size(rect.min + shift, size);
+            if stop && axis.x != 0. {
                 node.width = Some(size.x.round() as u16);
-                node.height = Some(size.y.round() as u16);
                 node.fill = false;
             }
-        } else {
-            target = target.translate(delta);
-            if stop {
-                node.x = (f32::from(node.x) + delta.x).round() as i16;
-                node.y = (f32::from(node.y) + delta.y).round() as i16;
+            if stop && axis.y != 0. {
+                node.height = Some(size.y.round() as u16);
+            }
+        }
+        if stop {
+            let at = origin + (target.min - rect.min);
+            node.x = at.x.round() as i16;
+            node.y = at.y.round() as i16;
+        }
+        let guide = Stroke::new(1., BLUE.gamma_multiply(0.6));
+        for other in hits {
+            if other.id == hit.id {
+                continue;
+            }
+            let span = other.rect.union(target);
+            for x in [target.left(), target.center().x, target.right()] {
+                let xs = [other.rect.left(), other.rect.center().x, other.rect.right()];
+                if xs.iter().any(|v| (x - v).abs() < 1.) {
+                    ui.painter().vline(x, span.y_range(), guide);
+                }
+            }
+            for y in [target.top(), target.center().y, target.bottom()] {
+                let ys = [other.rect.top(), other.rect.center().y, other.rect.bottom()];
+                if ys.iter().any(|v| (y - v).abs() < 1.) {
+                    ui.painter().hline(span.x_range(), y, guide);
+                }
             }
         }
         let stroke = Stroke::new(2., BLUE);

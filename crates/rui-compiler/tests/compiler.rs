@@ -242,3 +242,12 @@ fn canvas_grouping_preserves_handlers() -> Result<(), rui_compiler::Diagnostic> 
     assert!(restored.contains("// keep"));
     Ok(())
 }
+
+#[test]
+fn appearance_roundtrip() -> Result<(), rui_compiler::Diagnostic> {
+    let source = "Window Demo { Button go enabled=false visible=false font_size=21 color=#FFFFFF }";
+    let plan = parse(source)?;
+    assert_eq!(parse(&format_plan(&plan))?, plan);
+    assert!(generate(source)?.contains("enabled:false"));
+    Ok(())
+}

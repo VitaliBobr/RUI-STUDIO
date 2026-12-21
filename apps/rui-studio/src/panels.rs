@@ -339,11 +339,20 @@ pub(super) fn inspector(
                     ui.label("Шрифт");
                     let size = n.font_size.unwrap_or(16);
                     let mut value = size;
-                    if ui.add(egui::DragValue::new(&mut value).range(1..=96)).changed() {
+                    if ui
+                        .add(egui::DragValue::new(&mut value).range(1..=96))
+                        .accessible_name("Размер шрифта")
+                        .changed()
+                    {
                         n.font_size = Some(value);
                     }
                 });
-                tint(ui, "Текст", &mut n.color, if n.kind == Kind::Button { WHITE } else { INK });
+                tint(
+                    ui,
+                    "Текст",
+                    &mut n.color,
+                    if n.kind == Kind::Button { WHITE } else { INK },
+                );
                 if n.kind == Kind::Button {
                     tint(ui, "Фон", &mut n.background, BLUE);
                 }

@@ -302,6 +302,9 @@ impl Pending {
         let mut events = Vec::new();
         let mut nodes = BTreeMap::new();
         for (index, n) in plan.children.iter().enumerate() {
+            if !n.enabled || !n.visible {
+                continue;
+            }
             let Some(key) = plan.key(index) else { continue };
             let current_value = |fields: &dyn Fields, anonymous: &Anonymous| {
                 n.name
@@ -370,7 +373,10 @@ impl Pending {
                 && previous != value
             {
                 let (previous, value) = if n.kind == Kind::PasswordBox {
-                    (ChangeValue::Text(String::new()), ChangeValue::Text(String::new()))
+                    (
+                        ChangeValue::Text(String::new()),
+                        ChangeValue::Text(String::new()),
+                    )
                 } else {
                     (previous, value)
                 };

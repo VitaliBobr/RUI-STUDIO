@@ -168,7 +168,7 @@ pub enum Highlight {
     Event,
 }
 
-const PROPERTIES: &str = "title text placeholder width height padding gap columns checked value x y position size color background radius";
+const PROPERTIES: &str = "title text placeholder width height padding gap columns checked value x y position size color background radius enabled visible font_size";
 const TYPES: &str = "Form State ClickEvent ChangeEvent SubmitEvent ChangeValue bool char str usize isize u8 u16 u32 u64 u128 i8 i16 i32 i64 i128 f32 f64";
 
 fn style(token: Token<'_>, rust: bool) -> Option<Highlight> {
@@ -260,6 +260,7 @@ const TAGS: &[&str] = &[
     "ScrollArea",
     "Label",
     "TextBox",
+    "PasswordBox",
     "Button",
     "Checkbox",
     "Slider",
@@ -761,7 +762,7 @@ fn rui_candidates(prefix: &[Token<'_>], source: &str, start: usize, rust: &str) 
     use rui_model::EventKind;
     let change = matches!(
         tag,
-        "TextBox" | "Checkbox" | "CheckBox" | "Slider" | "ComboBox" | "RadioButton"
+        "TextBox" | "PasswordBox" | "Checkbox" | "CheckBox" | "Slider" | "ComboBox" | "RadioButton"
     );
     let event = if segment.ends_with(&["->"]) || segment.ends_with(&["on_click", "="]) {
         if tag != "Button" {
@@ -774,7 +775,7 @@ fn rui_candidates(prefix: &[Token<'_>], source: &str, start: usize, rust: &str) 
         }
         Some(EventKind::Change)
     } else if segment.ends_with(&["on_submit", "="]) {
-        if tag != "TextBox" {
+        if !matches!(tag, "TextBox" | "PasswordBox") {
             return Vec::new();
         }
         Some(EventKind::Submit)
@@ -798,7 +799,10 @@ fn rui_candidates(prefix: &[Token<'_>], source: &str, start: usize, rust: &str) 
             })
             .collect();
     }
-    if segment.ends_with(&["checked", "="]) {
+    if ["checked", "enabled", "visible"]
+        .iter()
+        .any(|key| segment.ends_with(&[key, "="]))
+    {
         return names(&["true", "false"]);
     }
     if segment.ends_with(&["width", "="]) {
@@ -813,6 +817,7 @@ fn rui_candidates(prefix: &[Token<'_>], source: &str, start: usize, rust: &str) 
         "Column" | "Row" => &["gap", "padding"],
         "Grid" => &["columns", "gap", "padding"],
         "ScrollArea" => &["height", "gap", "padding"],
+        "PasswordBox" => &["placeholder", "width", "on_change", "on_submit"],
         "TextBox" => &["placeholder", "text", "width", "on_change", "on_submit"],
         "Checkbox" | "CheckBox" => &["checked", "text", "width", "on_change"],
         "Slider" | "ComboBox" | "RadioButton" => &["value", "text", "width", "on_change"],
@@ -822,10 +827,14 @@ fn rui_candidates(prefix: &[Token<'_>], source: &str, start: usize, rust: &str) 
         _ => &[],
     };
     let mut props = props.to_vec();
-    if canvas && !props.is_empty() {
-        props.extend(["x", "y", "position", "height", "size"]);
+    let group = matches!(tag, "Column" | "Row" | "Grid" | "ScrollArea" | "Canvas" | "Window");
+    if !props.is_empty() && !group {
+        props.extend(["enabled", "visible"]);
+        if canvas {
+            props.extend(["x", "y", "position", "height", "size"]);
+        }
         if matches!(tag, "Button" | "Label") {
-            props.push("color");
+            props.extend(["color", "font_size"]);
         }
         if tag == "Button" {
             props.extend(["background", "radius"]);
