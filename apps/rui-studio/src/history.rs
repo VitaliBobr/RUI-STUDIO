@@ -5,7 +5,9 @@ use std::{
 };
 use studio_core::Document;
 
+#[derive(Clone)]
 struct Pair {
+    widgets: Option<studio_core::Widgets>,
     title: String,
     source: String,
     rust: String,
@@ -13,6 +15,7 @@ struct Pair {
 impl Pair {
     fn capture(doc: &Document, title: String) -> Self {
         Self {
+            widgets: doc.current.widgets(),
             title,
             source: doc.current.source.clone(),
             rust: doc.current.rust.clone(),
@@ -36,7 +39,7 @@ pub(super) struct History {
 }
 
 impl History {
-    fn request(&mut self, doc: &Document, commit: Option<String>) {
+    fn request(&mut self, doc: &Document, commit: Option<String>, branch: Option<String>) {
         let view = doc.path().to_owned();
         let rust = doc.rust_path().to_owned();
         self.error.clear();
@@ -46,12 +49,19 @@ impl History {
                 .filter(|p| !p.as_os_str().is_empty())
                 .unwrap_or(std::path::Path::new("."));
             match commit {
-                Some(id) => Ok(Response::Version(Pair {
-                    source: git::read(dir, &view, &id)?,
-                    rust: git::read(dir, &rust, &id)?,
-                    title: id.chars().take(12).collect(),
-                })),
-                None => git::log(dir, &view, &rust).map(Response::Log),
+                Some(id) => {
+                    let source = git::read(dir, &view, &id)?;
+                    let widgets = git::read(dir, &view.with_added_extension("meta"), &id)
+                        .ok()
+                        .and_then(|raw| studio_core::Widgets::historical(&source, &raw));
+                    Ok(Response::Version(Pair {
+                        widgets,
+                        source,
+                        rust: git::read(dir, &rust, &id)?,
+                        title: id.chars().take(12).collect(),
+                    }))
+                }
+                None => git::log(dir, &view, &rust, branch.as_deref()).map(Response::Log),
             }
         }));
     }
@@ -84,33 +94,40 @@ impl History {
         }
         let mut open = true;
         let mut restore = false;
+        let mut patch = None;
         egui::Window::new("История формы").open(&mut open).default_width(670.).show(ctx,|ui|{
  ui.horizontal(|ui|{
  if ui.button("Сделать снимок").clicked(){self.capture(doc);}
- if ui.add_enabled(self.pending.is_none(),egui::Button::new("Загрузить из Git")).clicked(){self.request(doc,None);}
+ if ui.add_enabled(self.pending.is_none(),egui::Button::new("Загрузить из Git")).clicked(){self.request(doc,None,None);}
  if self.pending.is_some(){ui.spinner();ctx.request_repaint_after(std::time::Duration::from_millis(100));}
  });
  ui.small("Последние 20 снимков доступны до смены формы или закрытия Studio.");
  if !self.error.is_empty(){ui.label(&self.error);}
- let mut request=None;
+ let mut request=None;let mut branch=None;
  egui::ScrollArea::vertical().id_salt("versions").max_height(140.).show(ui,|ui|{
  for pair in &self.local{
  if ui.button(&pair.title).clicked(){
- self.selected=Some(Pair{title:pair.title.clone(),source:pair.source.clone(),rust:pair.rust.clone()});
+ self.selected=Some(pair.clone());
  }
  }
  if let Some(log)=&self.log{
  ui.strong(format!("Git · {} · {} коммитов",log.branch,log.commits.len()));
+ ui.add_enabled_ui(self.pending.is_none(),|ui|{
+ egui::ComboBox::from_id_salt("history_branch").selected_text(&log.branch).show_ui(ui,|ui|{
+ for name in &log.branches{if ui.selectable_label(name==&log.branch,name).clicked(){branch=Some(name.clone());}}
+ });
+ });
  for (id,subject) in &log.commits{
  if ui.add_enabled(self.pending.is_none(),egui::Button::new(format!("{}  {subject}",id.chars().take(8).collect::<String>()))).clicked(){request=Some(id.clone());}
  }
  }
  });
- if let Some(id)=request{self.request(doc,Some(id));}
+ if request.is_some()||branch.is_some(){self.request(doc,request,branch); }
  if let Some(pair)=&self.selected{
  ui.separator();
  ui.heading(format!("{} → текущая версия",pair.title));
  egui::ScrollArea::both().id_salt("comparison").max_height(310.).show(ui,|ui|{
+ patch=widgets(ui,pair,doc);
  compare(ui,"RUI",&pair.source,&doc.current.source);
  compare(ui,"Rust",&pair.rust,&doc.current.rust);
  });
@@ -120,6 +137,16 @@ impl History {
  }
  });
         self.open = open;
+        if let Some((form, id, node)) = patch {
+            let before = Pair::capture(doc, "До переноса свойства".into());
+            if doc.replace_widget(&form, &id, node) {
+                self.local.insert(0, before);
+                self.local.truncate(20);
+                self.error.clear();
+                return true;
+            }
+            self.error = "Не удалось перенести свойство. Проверьте совместимость значений.".into();
+        }
         if restore && let Some(pair) = self.selected.take() {
             self.capture(doc);
             doc.restore_buffers(pair.source, pair.rust);
@@ -189,4 +216,83 @@ fn restore_pair_is_one_edit() -> std::io::Result<()> {
     assert!(doc.current == after);
     assert!(!path.exists() && !doc.rust_path().exists());
     Ok(())
+}
+
+fn widgets(
+    ui: &mut egui::Ui,
+    pair: &Pair,
+    doc: &Document,
+) -> Option<(String, String, studio_core::Node)> {
+    ui.strong("Виджеты · выбранная → текущая");
+    let Some((old, new)) = pair
+        .widgets
+        .as_ref()
+        .zip(doc.current.widgets())
+        .filter(|(a, b)| a.form == b.form)
+    else {
+        ui.small("Для сравнения виджетов нужны корректные формы с общими метаданными.");
+        return None;
+    };
+    let mut patch = None;
+    let label =
+        |n: &studio_core::Node| format!("{} {}", n.kind.name(), n.name.as_deref().unwrap_or(""));
+    if old.nodes == new.nodes {
+        ui.label("Без изменений");
+    }
+    for (id, (path, a)) in &old.nodes {
+        let Some((dest, b)) = new.nodes.get(id) else {
+            ui.label(format!("− {} {path}", label(a))).on_hover_text(id);
+            continue;
+        };
+        if path == dest && a == b {
+            continue;
+        }
+        ui.strong(format!("{} {path} → {} {dest}", label(a), label(b)))
+            .on_hover_text(id);
+        if a.kind != b.kind {
+            continue;
+        }
+        macro_rules! fields{
+            ($($field:ident),*)=>{$(
+                if a.$field!=b.$field{
+                    ui.horizontal(|ui|{
+                        if ui.small_button("Взять").on_hover_text("Перенести только это свойство из выбранной версии").clicked(){
+                            let mut node=b.clone();
+                            node.$field.clone_from(&a.$field);
+                            patch=Some((old.form.clone(),id.clone(),node));
+                        }
+                        ui.label(format!("{}  {:?} → {:?}",stringify!($field),a.$field,b.$field));
+                    });
+                }
+            )*};
+        }
+        fields!(
+            text,
+            placeholder,
+            value,
+            fill,
+            enabled,
+            visible,
+            font_size,
+            canvas,
+            x,
+            y,
+            width,
+            height,
+            color,
+            background,
+            radius,
+            handler,
+            typed,
+            on_change,
+            on_submit
+        );
+    }
+    for (id, (path, node)) in &new.nodes {
+        if !old.nodes.contains_key(id) {
+            ui.label(format!("+ {} {path}", label(node)))
+                .on_hover_text(id);
+        }
+    }
+    patch
 }

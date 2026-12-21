@@ -5,6 +5,7 @@ use std::{
 };
 
 pub struct Log {
+    pub branches: Vec<String>,
     pub branch: String,
     pub commits: Vec<(String, String)>,
 }
@@ -49,8 +50,21 @@ fn name(path: &Path) -> io::Result<&str> {
         .ok_or_else(|| io::Error::other("Имя файла не в UTF-8"))
 }
 
-pub fn log(dir: &Path, view: &Path, rust: &Path) -> io::Result<Log> {
-    let branch = git(dir, &["rev-parse", "--abbrev-ref", "HEAD"])?;
+pub fn log(dir: &Path, view: &Path, rust: &Path, selected: Option<&str>) -> io::Result<Log> {
+    let branches: Vec<String> = git(dir, &["for-each-ref", "--format=%(refname)", "refs/heads/"])?
+        .lines()
+        .filter_map(|s| s.strip_prefix("refs/heads/").map(str::to_owned))
+        .collect();
+    let (branch, revision) = match selected {
+        Some(name) if branches.iter().any(|b| b == name) => {
+            (name.to_owned(), format!("refs/heads/{name}"))
+        }
+        Some(_) => return Err(io::Error::other("Ветка недоступна")),
+        None => (
+            git(dir, &["rev-parse", "--abbrev-ref", "HEAD"])?,
+            String::from("HEAD"),
+        ),
+    };
     let raw = git(
         dir,
         &[
@@ -58,7 +72,7 @@ pub fn log(dir: &Path, view: &Path, rust: &Path) -> io::Result<Log> {
             "-40",
             "--no-show-signature",
             "--format=%H %cs %s",
-            "HEAD",
+            &revision,
             "--",
             name(view)?,
             name(rust)?,
@@ -71,6 +85,7 @@ pub fn log(dir: &Path, view: &Path, rust: &Path) -> io::Result<Log> {
         .map(|(id, subject)| (id.to_owned(), subject.chars().take(120).collect()))
         .collect();
     Ok(Log {
+        branches,
         branch: branch.trim().to_owned(),
         commits,
     })
@@ -138,7 +153,12 @@ mod tests {
         run(&["add", "."])?;
         run(&["commit", "-qm", "first"])?;
         std::fs::write(&view, "черновик")?;
-        let entries = log(&nested, &view, &rust)?;
+        let entries = log(&nested, &view, &rust, None)?;
+        run(&["branch", "feature/demo"])?;
+        assert!(log(&nested, &view, &rust, Some("--all")).is_err());
+        let other = log(&nested, &view, &rust, Some("feature/demo"))?;
+        assert!(other.branches.contains(&other.branch));
+        assert_eq!(other.commits, entries.commits);
         let (id, _) = entries
             .commits
             .first()

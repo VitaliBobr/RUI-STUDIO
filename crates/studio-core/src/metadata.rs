@@ -128,3 +128,106 @@ impl Ids {
         Ok(text)
     }
 }
+
+#[derive(Clone)]
+pub struct Widgets {
+    pub form: String,
+    pub nodes: std::collections::BTreeMap<String, (String, crate::Node)>,
+}
+impl Ids {
+    fn widgets(&self, plan: &FormPlan) -> Widgets {
+        Widgets {
+            form: self.form.clone(),
+            nodes: self
+                .entries
+                .iter()
+                .zip(&plan.children)
+                .map(|((id, _, _, path), node)| (id.clone(), (path.clone(), node.clone())))
+                .collect(),
+        }
+    }
+}
+impl Widgets {
+    pub fn historical(source: &str, raw: &str) -> Option<Self> {
+        let plan = crate::parse(source).ok()?;
+        let ids = Ids::load(Some(raw), &plan)?;
+        // Loading normally repairs stale identities. History requires an exact match.
+        let mut lines = raw.lines().skip(1);
+        for (id, kind, name, path) in &ids.entries {
+            if lines
+                .next()?
+                .split_whitespace()
+                .ne([id.as_str(), kind, name, path, "0"])
+            {
+                return None;
+            }
+        }
+        lines.next().is_none().then(|| ids.widgets(&plan))
+    }
+}
+impl crate::Snapshot {
+    pub fn widgets(&self) -> Option<Widgets> {
+        if !self.valid() {
+            return None;
+        }
+        Some(self.ids.as_ref()?.widgets(&self.draft.plan))
+    }
+}
+impl crate::Document {
+    pub fn replace_widget(&mut self, form: &str, id: &str, node: crate::Node) -> bool {
+        let Some(ids) = &self.current.ids else {
+            return false;
+        };
+        if !self.current.valid() || ids.form != form {
+            return false;
+        }
+        let Some(i) = ids.entries.iter().position(|e| e.0 == id) else {
+            return false;
+        };
+        let mut plan = self.current.draft.plan.clone();
+        let Some(target) = plan.children.get_mut(i) else {
+            return false;
+        };
+        if target.kind != node.kind || target.name != node.name || *target == node {
+            return false;
+        }
+        *target = node;
+        let Ok(text) = rui_compiler::patch(&self.current.source, &plan, Some(i)) else {
+            return false;
+        };
+        if crate::parse(&text).ok() != Some(plan) {
+            return false;
+        }
+        self.edit_source(text);
+        true
+    }
+}
+
+#[test]
+fn widget_patch_checks_identity_and_undo() -> io::Result<()> {
+    let source = "Window Demo { Column { Label \"Before\" } }";
+    let mut doc = crate::Document::draft(
+        std::env::temp_dir().join("rui-widget-history-test.rui"),
+        source,
+        Some(""),
+    )?;
+    let before = doc.current.clone();
+    let widgets = before
+        .widgets()
+        .ok_or_else(|| io::Error::other("missing ids"))?;
+    let (id, (location, node)) = widgets
+        .nodes
+        .first_key_value()
+        .ok_or_else(|| io::Error::other("missing label"))?;
+    let mut changed = node.clone();
+    changed.text = "After".into();
+    assert!(!doc.replace_widget("other", id, changed.clone()));
+    assert!(doc.replace_widget(&widgets.form, id, changed));
+    assert!(doc.current.source.contains("After"));
+    doc.undo();
+    assert!(doc.current == before);
+    let meta = format!("RUI-META-1 {} -\n{id} Label - {location} 0\n", widgets.form);
+    assert!(Widgets::historical(source, &meta).is_some());
+    assert!(Widgets::historical(source, &meta.replace(location, "/1/1")).is_none());
+    Ok(())
+}

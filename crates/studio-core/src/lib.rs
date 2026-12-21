@@ -9,6 +9,7 @@ pub use rui_model::{Container, EventBinding, EventKind, FormPlan, Kind, Layout, 
 use std::io;
 mod files;
 mod metadata;
+pub use metadata::Widgets;
 mod methods;
 use std::path::{Path, PathBuf};
 
