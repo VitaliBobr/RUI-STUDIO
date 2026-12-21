@@ -70,7 +70,8 @@ function json(res,code,data) {
   res.writeHead(code,{"Content-Type":"application/json","Cache-Control":"no-store"});res.end(JSON.stringify(data));
 }
 const files={"/":"index.html","/index.html":"index.html","/app.js":"app.js","/sw.js":"sw.js","/manifest.webmanifest":"manifest.webmanifest","/icon.svg":"icon.svg","/wasm/rui_mobile_core.js":"wasm/rui_mobile_core.js","/wasm/rui_mobile_core_bg.wasm":"wasm/rui_mobile_core_bg.wasm"};
-const mime={".html":"text/html; charset=utf-8",".js":"text/javascript; charset=utf-8",".webmanifest":"application/manifest+json",".wasm":"application/wasm",".svg":"image/svg+xml"};
+files["/icon-192.png"]="icon-192.png";files["/icon-512.png"]="icon-512.png";
+const mime={".html":"text/html; charset=utf-8",".js":"text/javascript; charset=utf-8",".webmanifest":"application/manifest+json",".wasm":"application/wasm",".svg":"image/svg+xml",".png":"image/png"};
 const server=http.createServer(async(req,res)=>{
   try {
     const url=new URL(req.url,"http://localhost");

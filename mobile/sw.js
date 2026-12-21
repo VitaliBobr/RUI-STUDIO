@@ -1,5 +1,5 @@
-const CACHE = "rui-mobile-v4";
-const FILES = ["./","./index.html","./app.js","./manifest.webmanifest","./icon.svg"];
+const CACHE = "rui-mobile-v5";
+const FILES = ["./","./index.html","./app.js","./manifest.webmanifest","./icon.svg","./icon-192.png","./icon-512.png"];
 self.addEventListener("install", e=>e.waitUntil(caches.open(CACHE).then(async c=>{
   await c.addAll(FILES);
   for(const file of ["./wasm/rui_mobile_core.js","./wasm/rui_mobile_core_bg.wasm"]) {
