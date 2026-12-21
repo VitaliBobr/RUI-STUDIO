@@ -2,9 +2,11 @@ package org.ruistudio.mobile;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.content.pm.ApplicationInfo;
 import android.net.Uri;
 import android.os.Bundle;
 import android.util.Base64;
+import android.util.Log;
 import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -39,6 +41,13 @@ public final class MainActivity extends Activity {
         settings.setSupportMultipleWindows(false);
         web.addJavascriptInterface(new FilesBridge(), "RuiAndroid");
         web.setWebViewClient(new WebViewClient() {
+            @Override public void onPageFinished(WebView view, String url) {
+                if (url.equals("https://" + HOST + "/assets/index.html")
+                    && (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0
+                    && getIntent().getBooleanExtra("rui_smoke", false)) {
+                    view.postDelayed(() -> smoke(view, 60), 1000);
+                }
+            }
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 return !local(request.getUrl());
             }
@@ -71,6 +80,22 @@ public final class MainActivity extends Activity {
         });
         setContentView(web);
         web.loadUrl("https://" + HOST + "/assets/index.html");
+    }
+    // Debug-only, explicitly requested by the emulator CI launch.
+    private void smoke(WebView view, int attempts) {
+        String check = "(function(){try{"
+            + "if(document.querySelectorAll('.cm-content').length!==2 || "
+            + "document.querySelector('#diagnostic').textContent!=='' || !window.RuiAndroid)return false;"
+            + "var nodes=document.querySelectorAll('#nodes button'); if(nodes.length<2)return false;"
+            + "nodes[1].click(); document.querySelectorAll('#palette button')[5].click();"
+            + "var ok=document.querySelector('#rui').value.indexOf('Row {')>=0;"
+            + "document.querySelector('#undo').click(); return ok;"
+            + "}catch(e){return false;}})()";
+        view.evaluateJavascript(check, result -> {
+            if ("true".equals(result)) Log.i("RUI_SMOKE", "RUI_SMOKE_OK");
+            else if (attempts > 0) view.postDelayed(() -> smoke(view, attempts - 1), 1000);
+            else Log.e("RUI_SMOKE", "RUI_SMOKE_FAILED");
+        });
     }
     private static boolean local(Uri uri) {
         return "https".equals(uri.getScheme()) && HOST.equals(uri.getHost())
