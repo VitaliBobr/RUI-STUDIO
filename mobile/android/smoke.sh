@@ -16,13 +16,12 @@ if [ "$editor_ok" -ne 1 ]; then
     exit 1
 fi
 adb install -r "$RUNNER_TEMP/generated-rui.apk"
+adb logcat -c
 adb shell am start -n org.ruistudio.generated.greeting/android.app.NativeActivity
-for i in $(seq 1 30); do
-    if adb shell dumpsys window | grep -q 'mCurrentFocus.*org.ruistudio.generated.greeting'; then
-        sleep 3
-        adb shell pidof org.ruistudio.generated.greeting >/dev/null && exit 0
-    fi
+for i in $(seq 1 45); do
+    if adb logcat -d -s RUI_APP:I '*:S' | grep -q RUI_ANDROID_FRAME; then exit 0; fi
     sleep 2
 done
-adb logcat -d -s AndroidRuntime:E '*:S'
+adb shell dumpsys activity activities | grep -E 'mResumedActivity|topResumedActivity' || true
+adb logcat -d -t 500 -s RUI_APP:I AndroidRuntime:E libc:F DEBUG:F '*:S' || true
 exit 1

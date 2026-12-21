@@ -71,12 +71,14 @@ eframe={version="=0.38.1",features=["wgpu"]}
 [target.'cfg(target_os = "android")'.dependencies]
 eframe={version="=0.38.1",default-features=false,features=["default_fonts","glow","android-native-activity"]}
 winit={version="=0.30.13",default-features=false,features=["android-native-activity"]}
+android_logger="=0.15.1"
+log="=0.4.28"
 `;
   files["src/lib.rs"]=`#[cfg(target_os = "android")]
 mod greeting;
 
 #[cfg(target_os = "android")]
-struct App { form: greeting::Form, events: rui_runtime::Pending }
+struct App { form: greeting::Form, events: rui_runtime::Pending, rendered: bool }
 
 #[cfg(target_os = "android")]
 impl eframe::App for App {
@@ -93,16 +95,21 @@ impl eframe::App for App {
                     &mut self.events, rui_egui::Mode::Live);
             });
         });
+        if !self.rendered {
+            log::info!("RUI_ANDROID_FRAME");
+            self.rendered = true;
+        }
     }
 }
 
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
 fn android_main(app: winit::platform::android::activity::AndroidApp) {
+    android_logger::init_once(android_logger::Config::default().with_tag("RUI_APP").with_max_level(log::LevelFilter::Info));
     let options = eframe::NativeOptions { android_app: Some(app), ..Default::default() };
     eframe::run_native("RUI", options, Box::new(|cc| {
         rui_egui::configure(&cc.egui_ctx);
-        Ok(Box::new(App { form: greeting::Form::__rui_new(Default::default()), events: Default::default() }))
+        Ok(Box::new(App { form: greeting::Form::__rui_new(Default::default()), events: Default::default(), rendered: false }))
     })).expect("Android renderer");
 }
 `;
