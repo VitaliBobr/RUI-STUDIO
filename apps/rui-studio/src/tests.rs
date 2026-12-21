@@ -964,3 +964,23 @@ fn password_is_masked_in_events() -> Result<(), Box<dyn std::error::Error>> {
     assert!(studio_core::parse("Window Demo { PasswordBox pin text=\"x\" }").is_err());
     Ok(())
 }
+
+#[test]
+fn remove_nested_container_and_undo() -> Result<(), Box<dyn std::error::Error>> {
+    let source = "Window Demo { Column { Row { Button go } } }";
+    let path = std::env::temp_dir().join(format!("rui-tree-{}.rui", std::process::id()));
+    let mut h = harness(Document::open(path, source)?);
+    h.get_by_label("Элемент Row").click();
+    h.run();
+    h.get_by_label("Удалить контейнер с содержимым").click();
+    h.run();
+    assert!(h.state().doc.current.draft.plan.children.is_empty());
+    h.get_by_label("Отменить").click();
+    h.run();
+    assert_eq!(h.state().doc.current.source, source);
+    let empty = studio_core::edit_group(source, 0, None)?;
+    assert!(!studio_core::explicit_column(&empty));
+    let added = studio_core::edit_group(&empty, 0, Some(studio_core::Container::Row))?;
+    assert!(added.contains("Row {"));
+    Ok(())
+}

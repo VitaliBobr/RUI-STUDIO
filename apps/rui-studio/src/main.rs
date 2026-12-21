@@ -467,6 +467,7 @@ impl Studio {
                             ui.add_enabled_ui(self.doc.current.valid(), |ui| {
                                 tree(
                                     ui,
+                                    studio_core::explicit_column(&self.doc.current.source),
                                     &mut self.doc.current.draft,
                                     &mut self.drag,
                                     &mut self.method,

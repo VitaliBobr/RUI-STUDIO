@@ -569,8 +569,9 @@ fn syntax(source: &str) -> Result<Element<'_>> {
     };
     let mut root = p.element()?;
     if root.tag.raw == "Window"
-        && root.children.len() == 1
-        && root.children.first().is_some_and(|c| c.tag.raw != "Column")
+        && root.close.is_some()
+        && root.children.len() <= 1
+        && root.children.first().is_none_or(|c| c.tag.raw != "Column")
     {
         let mut tag = root.tag.clone();
         tag.raw = "Column";
@@ -1336,4 +1337,42 @@ pub fn transfer(
         return Err(ambiguous());
     }
     Ok((text, selected))
+}
+
+pub fn explicit_column(source: &str) -> bool {
+    syntax(source).is_ok_and(|root| {
+        root.children
+            .first()
+            .is_some_and(|col| col.tag.span != root.tag.span)
+    })
+}
+
+/// Index zero denotes the root layout; synthetic roots have no removable span.
+pub fn edit_group(source: &str, index: usize, add: Option<Container>) -> Result<String> {
+    let root = syntax(source)?;
+    let col = root.children.first().ok_or_else(ambiguous)?;
+    let mut list = Vec::new();
+    groups(col, &mut list);
+    let group = list.get(index).ok_or_else(ambiguous)?;
+    let mut text = source.to_owned();
+    let nl = if source.contains("\r\n") { "\r\n" } else { "\n" };
+    if let Some(kind) = add {
+        let close = group.close.ok_or_else(ambiguous)?;
+        let pad = indentation(source, group.tag.span.start).unwrap_or_default();
+        let body = format!("{nl}{pad}    {} {{{nl}{pad}    }}{nl}{pad}", kind.header());
+        if group.tag.span == root.tag.span && !group.children.is_empty() {
+            let first = group.children.first().ok_or_else(ambiguous)?;
+            text.insert_str(close, &format!("{body}}}{nl}"));
+            text.insert_str(first.tag.span.start, &format!("Column {{{nl}"));
+        } else {
+            text.insert_str(close, &body);
+        }
+    } else {
+        if group.tag.span == root.tag.span {
+            return Err(ambiguous());
+        }
+        text.replace_range(group.tag.span.start..group.end, "");
+    }
+    parse(&text)?;
+    Ok(text)
 }

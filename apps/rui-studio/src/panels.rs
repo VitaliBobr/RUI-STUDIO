@@ -15,12 +15,22 @@ fn icon(kind: Kind) -> (&'static str, C) {
     }
 }
 fn row(ui: &mut Ui, kind: Kind, label: &str, chosen: bool, plus: bool) -> egui::Response {
+    node_row(ui, icon(kind), label, chosen, plus)
+}
+
+pub(super) fn node_row(
+    ui: &mut Ui,
+    icon: (&str, C),
+    label: &str,
+    chosen: bool,
+    plus: bool,
+) -> egui::Response {
     let (r, response) = ui.allocate_exact_size(
         vec2(ui.available_width(), 28.),
         egui::Sense::click_and_drag(),
     );
     let p = ui.painter();
-    let (glyph, color) = icon(kind);
+    let (glyph, color) = icon;
     let start = r.left_center() + vec2(18., 0.);
     p.rect_filled(
         r,
@@ -76,6 +86,7 @@ fn row(ui: &mut Ui, kind: Kind, label: &str, chosen: bool, plus: bool) -> egui::
 
 pub(super) fn tree(
     ui: &mut Ui,
+    explicit: bool,
     d: &mut Draft,
     drag: &mut Option<Drag>,
     method: &mut Option<usize>,
@@ -94,10 +105,12 @@ pub(super) fn tree(
         tools.clear();
         d.selected = None;
     }
-    tools.header(ui, &mut d.selected, drag, 0, "   Column");
+    if explicit {
+        tools.header(ui, &mut d.selected, drag, 0, "Column");
+    }
     let mut headers = vec![];
     let mut depths = vec![];
-    outline_rows(&d.plan.layout, 0, &mut headers, &mut depths);
+    outline_rows(&d.plan.layout, usize::from(explicit), &mut headers, &mut depths);
     let mut bounds = vec![];
     for (i, n) in d.plan.children.iter().enumerate() {
         let label = n.name.as_deref().unwrap_or_else(|| n.kind.name());
@@ -107,7 +120,7 @@ pub(super) fn tree(
                 &mut d.selected,
                 drag,
                 idx + 1,
-                &format!("{}{}", "   ".repeat(depth + 1), header),
+                &format!("{}{}", "   ".repeat(*depth), header),
             );
         }
         let inset = depths.get(i).copied().unwrap_or_default().min(6) as f32 * 10.;
@@ -150,7 +163,7 @@ pub(super) fn tree(
             &mut d.selected,
             drag,
             idx + 1,
-            &format!("{}{}", "   ".repeat(depth + 1), header),
+            &format!("{}{}", "   ".repeat(*depth), header),
         );
     }
     if let (Some(first), Some(last)) = (bounds.first(), bounds.last()) {
@@ -192,6 +205,12 @@ pub(super) fn tree(
                 } else {
                     d.add(k);
                 }
+            }
+        }
+        for kind in [studio_core::Container::Row, studio_core::Container::Column] {
+            let name = format!("Добавить {}", kind.tag());
+            if ui.button(name).clicked() {
+                tools.action = Some(actions::Action::AddGroup(kind));
             }
         }
     });
