@@ -535,6 +535,7 @@ impl Studio {
                             &mut cosmic.rui
                         };
                         let marks = cosmic::Marks {
+                            inspect: rust && self.analyzer.is_some(),
                             rust,
                             diagnostics: &diagnostics,
                             error: if rust {
@@ -578,6 +579,33 @@ impl Studio {
                         ) {
                             engine.reset(&code, completion.caret);
                             changed = true;
+                        } else if rust {
+                            let focused = view.response.has_focus() && view.cursor.is_some();
+                            let pressed = focused
+                                && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F12));
+                            if let Some(server) = &self.analyzer {
+                                if let Some(target) = server.definition(pressed)
+                                    && focused
+                                {
+                                    match target {
+                                        analyzer::Target::Local { caret, line } => {
+                                            engine.navigate(caret);
+                                            completion = CompletionUi::default();
+                                            self.line = Some(line);
+                                            self.status = format!("Определение · строка {line}");
+                                            ui.ctx().request_repaint();
+                                        }
+                                        analyzer::Target::Message(message) => self.status = message,
+                                    }
+                                }
+                                let hover = view.hover.filter(|_| completion.popup.is_none());
+                                if let Some(help) = server.hover(hover) {
+                                    view.response.clone().on_hover_text(help);
+                                }
+                            } else if pressed {
+                                self.status = "Для перехода по F12 включите анализ Cargo".into();
+                                ui.ctx().request_repaint();
+                            }
                         }
                         ui.memory_mut(|m| {
                             m.set_focus_lock_filter(id, editor_filter(completion.popup.is_some()))

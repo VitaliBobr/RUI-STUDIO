@@ -1,4 +1,6 @@
 //! An opt-in rust-analyzer LSP session for the current Cargo document.
+mod lookup;
+pub(super) use lookup::Target;
 use serde_json::{Value, json};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::ops::Range;
@@ -92,6 +94,7 @@ enum Status {
 }
 
 struct Shared {
+    lookup: Option<lookup::Lookup>,
     stop: bool,
     query: Option<Query>,
     status: Status,
@@ -106,6 +109,7 @@ pub(super) struct Analyzer {
 impl Analyzer {
     pub fn start(path: PathBuf, repaint: egui::Context) -> io::Result<Self> {
         let shared = Arc::new(Mutex::new(Shared {
+            lookup: None,
             stop: false,
             query: None,
             status: Status::Starting,
@@ -151,6 +155,7 @@ impl Analyzer {
         let text = current
             .filter(|q| &*q.text == source)
             .map_or_else(|| Arc::from(source), |q| Arc::clone(&q.text));
+        state.lookup = None;
         state.query = Some(Query {
             text,
             caret,
@@ -254,15 +259,13 @@ fn diagnostics_match(msg: &Value, document: &str, version: u64, windows: bool) -
         && msg
             .pointer("/params/uri")
             .and_then(Value::as_str)
-            .is_some_and(|uri| {
-                // rust-analyzer lowercases Windows drive letters when it emits
-                // document URIs. Only the drive prefix is interchangeable:
-                // path components can still be case-sensitive on Windows.
-                uri == document
-                    || (windows
-                        && windows_file_uri(document)
-                            .is_some_and(|expected| windows_file_uri(uri) == Some(expected)))
-            })
+            .is_some_and(|uri| same_document(uri, document, windows))
+}
+fn same_document(uri: &str, document: &str, windows: bool) -> bool {
+    uri == document
+        || (windows
+            && windows_file_uri(document)
+                .is_some_and(|expected| windows_file_uri(uri) == Some(expected)))
 }
 
 fn caret_position(text: &str, caret: usize) -> Value {
@@ -670,6 +673,7 @@ fn run(shared: &Mutex<Shared>, path: &Path, ui: &egui::Context) -> io::Result<()
             "general": {"positionEncodings": ["utf-16"]},
             "textDocument": {
                 "completion": {"completionItem": {"documentationFormat":["plaintext"], "snippetSupport": false, "insertReplaceSupport": true}},
+                "hover":{"contentFormat":["plaintext"]},"definition":{"linkSupport":true},
                 "signatureHelp": {"signatureInformation": {"documentationFormat": ["plaintext"]}},
                 "publishDiagnostics": {"versionSupport": true}
             }
@@ -732,6 +736,7 @@ fn analyze_loop(
     let mut latest = None;
     let mut generation = None;
     let mut next_id = 2_u64;
+    let mut lookup_id = None;
     loop {
         let (stop, query) = {
             let state = shared
@@ -788,6 +793,14 @@ fn analyze_loop(
                 completed: 0,
             });
         }
+        lookup::dispatch(
+            server,
+            shared,
+            document,
+            generation,
+            &mut next_id,
+            &mut lookup_id,
+        )?;
         if let Some(msg) = server.receive()? {
             if diagnostics_match(&msg, document, version, cfg!(windows))
                 && let Some(text) = &text
@@ -824,6 +837,13 @@ fn analyze_loop(
             };
             let id = msg.get("id").and_then(Value::as_u64);
             let result = msg.get("result").unwrap_or(&Value::Null);
+            if let Some(id) = id
+                && Some(id) == lookup_id
+            {
+                lookup_id = None;
+                lookup::finish(shared, document, id, result, ui);
+                continue;
+            }
             if id == Some(pending.completion) {
                 pending.completed |= 1;
                 pending.offers.candidates =

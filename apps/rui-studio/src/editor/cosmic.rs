@@ -8,6 +8,7 @@ const ROW: f32 = 21.;
 pub(in crate::editor) struct View {
     pub response: egui::Response,
     pub changed: bool,
+    pub hover: Option<usize>,
     pub cursor: Option<CCursor>,
     pub rect: Rect,
 }
@@ -19,6 +20,7 @@ pub(crate) struct Cosmic {
 }
 pub(super) struct Marks<'a> {
     pub rust: bool,
+    pub inspect: bool,
     pub diagnostics: &'a [analyzer::Diagnostic],
     pub error: Option<usize>,
     pub active: Option<usize>,
@@ -77,6 +79,11 @@ impl BufferState {
     }
     fn offset(&self, c: Cursor) -> usize {
         self.start(c.line) + c.index
+    }
+    pub(super) fn navigate(&mut self, caret: usize) {
+        self.editor.set_selection(Selection::None);
+        self.editor.set_cursor(self.at(byte(&self.source, caret)));
+        self.follow = true;
     }
     pub(super) fn reset(&mut self, s: &str, caret: usize) {
         self.index(s);
@@ -331,6 +338,31 @@ impl BufferState {
         if response.has_focus() && (first..end).contains(&c.line) {
             painter.vline(caret.left(), caret.y_range(), Stroke::new(1.5, WHITE));
         }
+        let hover = if marks.inspect && !changed && !response.dragged() {
+            response.hover_pos().and_then(|point| {
+                let p = point - pos;
+                let local = galley.cursor_from_pos(p);
+                let r = galley.pos_from_cursor(local);
+                if p.x > r.right() + 9. || p.y < r.top() || p.y > r.bottom() {
+                    return None;
+                }
+                let index = local.index.0;
+                let c = slice.chars().nth(index);
+                let ident = |v: char| v.is_alphanumeric() || v == '_';
+                let index = if c.is_some_and(ident) {
+                    index
+                } else {
+                    let prev = index.checked_sub(1)?;
+                    if !ident(slice.chars().nth(prev)?) {
+                        return None;
+                    }
+                    prev
+                };
+                Some(code.get(..start)?.chars().count() + index)
+            })
+        } else {
+            None
+        };
         painter.galley(pos, galley, BASE);
         if self.follow {
             self.follow = false;
@@ -350,6 +382,7 @@ impl BufferState {
             .is_none()
             .then(|| CCursor::new(code.get(..offset).unwrap_or_default().chars().count()));
         View {
+            hover,
             response,
             changed,
             cursor,
