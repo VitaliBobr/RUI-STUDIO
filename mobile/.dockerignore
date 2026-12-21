@@ -1,0 +1,6 @@
+*
+!app.js
+!export-check.js
+!worker/
+!worker/Dockerfile
+!worker/entrypoint.sh

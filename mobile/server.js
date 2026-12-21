@@ -6,10 +6,14 @@ const crypto = require("node:crypto");
 const {spawn} = require("node:child_process");
 const {projectFiles,androidProjectFiles} = require("./app.js");
 const {Analyzer} = require("./analyzer.js");
+const {Devices} = require("./devices.js");
 const token = process.env.RUI_BUILD_TOKEN;
 if (!token || token.length < 24) throw Error("Set RUI_BUILD_TOKEN to a random secret of at least 24 characters");
 const root = path.resolve(process.env.RUI_BUILD_DIR || "./rui-builds");
 fs.mkdirSync(root,{recursive:true});
+const devices=new Devices(root);
+const projectsRoot=path.join(root,".projects");
+fs.mkdirSync(projectsRoot,{recursive:true});
 const targets = {linux:"x86_64-unknown-linux-gnu",windows:"x86_64-pc-windows-gnu",android:"aarch64-linux-android"};
 const androidAbis={"arm64-v8a":"aarch64-linux-android","x86_64":"x86_64-linux-android"};
 const androidAbi=process.env.RUI_ANDROID_ABI||"arm64-v8a";
@@ -27,23 +31,32 @@ cleanup.unref();
 process.on("exit",()=>{for(const a of analyzers.values())a.close();});
 let busy=false;
 const safeId = id => typeof id==="string" && /^[a-zA-Z0-9-]{1,80}$/.test(id);
+const jobKey=(scope,id)=>scope+"/"+id;
+const jobDir=(scope,id)=>scope?path.join(projectsRoot,scope,id):path.join(root,id);
 function save(j) {
-  const tmp=path.join(root,j.id,"state.tmp");
-  fs.writeFileSync(tmp,JSON.stringify(j));fs.renameSync(tmp,path.join(root,j.id,"state.json"));
+  const dir=jobDir(j.scope||"",j.id),tmp=path.join(dir,"state.tmp");
+  fs.writeFileSync(tmp,JSON.stringify(j));fs.renameSync(tmp,path.join(dir,"state.json"));
 }
-for(const id of fs.readdirSync(root)) {
+function loadJobs(scope,dir) {
+ for(const id of fs.readdirSync(dir)) {
   if(!safeId(id))continue;
   try {
-    const j=JSON.parse(fs.readFileSync(path.join(root,id,"state.json"),"utf8"));
+    const j=JSON.parse(fs.readFileSync(path.join(dir,id,"state.json"),"utf8"));
     if(j.id!==id || !Object.hasOwn(targets,j.target))continue;
+    j.scope=scope;
     if(j.status==="running") {j.status="interrupted";save(j);}
-    jobs.set(id,j);if(j.status==="queued")queue.push(j);
+    jobs.set(jobKey(scope,id),j);if(j.status==="queued")queue.push(j);
   } catch {}
+ }
 }
+loadJobs("",root);
+const {validProject}=require("./devices.js");
+for(const scope of fs.readdirSync(projectsRoot))if(validProject(scope)&&fs.statSync(path.join(projectsRoot,scope)).isDirectory())
+  loadJobs(scope,path.join(projectsRoot,scope));
 function runNext() {
   if(busy || !queue.length)return;
   busy=true;
-  const j=queue.shift(), dir=path.join(root,j.id), src=path.join(dir,"project");
+  const j=queue.shift(), dir=jobDir(j.scope||"",j.id), src=path.join(dir,"project");
   j.status="running";save(j);
   const log=fs.createWriteStream(path.join(dir,"build.log"));
   const target=j.target==="android"?androidAbis[androidAbi]:targets[j.target];
@@ -62,12 +75,23 @@ function runNext() {
     j.status=code===0&&fs.existsSync(binary)?"succeeded":"failed";
     try {
       if(j.status==="succeeded") {
+        if(j.scope && !fs.realpathSync(binary).startsWith(fs.realpathSync(src)+path.sep))
+          throw Error("Artifact outside project");
         const artifact=path.join(dir,j.target==="android"?"app.apk":j.target==="windows"?"app.exe":"app");
         fs.copyFileSync(binary,artifact);
         j.sha256=crypto.createHash("sha256").update(fs.readFileSync(artifact)).digest("hex");
       }
     } catch {j.status="failed";}
     save(j);busy=false;runNext();
+  }
+  if(j.scope) {
+    const runner=process.env.RUI_ISOLATED_RUNNER;
+    if(!runner) {append(Buffer.from("Isolated runner is not configured"));finish(1);return;}
+    // Never pass the administrator token or server environment to a project worker.
+    const env={};
+    for(const key of ["PATH","HOME","SystemRoot","DOCKER_HOST","DOCKER_CONTEXT","RUI_WORKER_IMAGE","RUI_CONTAINER_RUNTIME"])
+      if(process.env[key])env[key]=process.env[key];
+    run(runner,[j.target],env,finish);return;
   }
   if(j.target==="android") {
     const linker=process.env.RUI_ANDROID_LINKER;
@@ -88,10 +112,12 @@ function runNext() {
     run("cargo",["build","--release","--target",target],process.env,finish);
   }
 }
-function authorized(req) {
-  const supplied=Buffer.from(req.headers.authorization||"");
+function identify(req) {
+  const authorization=req.headers.authorization||"";
+  const supplied=Buffer.from(authorization);
   const expected=Buffer.from("Bearer "+token);
-  return supplied.length===expected.length && crypto.timingSafeEqual(supplied,expected);
+  if(supplied.length===expected.length && crypto.timingSafeEqual(supplied,expected))return {admin:true,scope:""};
+  return authorization.startsWith("Bearer ")?devices.identify(authorization.slice(7)):null;
 }
 function json(res,code,data) {
   res.writeHead(code,{"Content-Type":"application/json","Cache-Control":"no-store"});res.end(JSON.stringify(data));
@@ -118,8 +144,26 @@ const server=http.createServer(async(req,res)=>{
       fs.createReadStream(file).pipe(res);return;
     }
     if(!url.pathname.startsWith("/api/"))return json(res,404,{error:"Not found"});
-    if(!authorized(req))return json(res,401,{error:"Unauthorized"});
+    const identity=identify(req);
+    if(!identity)return json(res,401,{error:"Unauthorized"});
+    const scope=identity.scope;
+    if(url.pathname==="/api/devices" || url.pathname.startsWith("/api/devices/")) {
+      if(!identity.admin)return json(res,403,{error:"Administrator required"});
+      if(req.method==="GET"&&url.pathname==="/api/devices")return json(res,200,devices.list());
+      if(req.method==="POST"&&url.pathname==="/api/devices") {
+        let body="",size=0;
+        for await(const chunk of req) {
+          size+=chunk.length;if(size>4096)return json(res,413,{error:"Too large"});body+=chunk.toString();
+        }
+        const d=JSON.parse(body);
+        return json(res,201,devices.issue(d.project,d.label));
+      }
+      const m=url.pathname.match(/^\/api\/devices\/([a-f0-9-]+)$/);
+      if(req.method==="DELETE"&&m)return devices.revoke(m[1])?json(res,200,{revoked:true}):json(res,404,{error:"Not found"});
+      return json(res,404,{error:"Not found"});
+    }
     if(req.method==="POST" && url.pathname==="/api/completion") {
+      if(scope)return json(res,503,{error:"Семантический анализ доступен только администратору сервера"});
       if(!process.env.RUI_ANALYZER)return json(res,503,{error:"Задайте RUI_ANALYZER на сервере"});
       let size=0;const chunks=[];
       for await(const chunk of req) {
@@ -129,15 +173,16 @@ const server=http.createServer(async(req,res)=>{
       if(!safeId(d.id)||typeof d.rui!=="string"||typeof d.rust!=="string"||
         d.rui.length>262144||d.rust.length>262144||!Number.isSafeInteger(d.offset)||
         d.offset<0||d.offset>d.rust.length)return json(res,400,{error:"Invalid document"});
-      let a=analyzers.get(d.id);
+      const analysisId=crypto.createHash("sha256").update(scope+":"+d.id).digest("hex");
+      let a=analyzers.get(analysisId);
       if(!a) {
         if(analyzers.size>=2)return json(res,429,{error:"Лимит сессий анализа"});
-        const dir=path.join(analysisRoot,d.id);
+        const dir=path.join(analysisRoot,analysisId);
         fs.rmSync(dir,{recursive:true,force:true});fs.mkdirSync(dir,{recursive:true});
-        a=new Analyzer(dir,d,process.env.RUI_ANALYZER);analyzers.set(d.id,a);
+        a=new Analyzer(dir,d,process.env.RUI_ANALYZER);analyzers.set(analysisId,a);
       }
       try {return json(res,200,{items:await a.complete(d,d.offset)});}
-      catch(e) {a.close();analyzers.delete(d.id);throw e;}
+      catch(e) {a.close();analyzers.delete(analysisId);throw e;}
     }
     if(req.method==="POST" && url.pathname==="/api/jobs") {
       let size=0;const chunks=[];
@@ -145,6 +190,9 @@ const server=http.createServer(async(req,res)=>{
         size+=chunk.length;if(size>1100000)return json(res,413,{error:"Too large"});chunks.push(chunk);
       }
       const j=JSON.parse(Buffer.concat(chunks).toString());
+      const isolatedTargets=(process.env.RUI_ISOLATED_TARGETS||"linux").split(",").map(s=>s.trim());
+      if(scope&&(!process.env.RUI_ISOLATED_RUNNER||!isolatedTargets.includes(j.target)))
+        return json(res,503,{error:"Для этой цели не настроен изолированный сборщик"});
       if(j.target==="android"&&!process.env.RUI_ANDROID_LINKER)
         return json(res,503,{error:"Настройте RUI_ANDROID_LINKER для сборки APK"});
       if(!safeId(j.id)||!Object.hasOwn(targets,j.target)||j.profile!=="release"||
@@ -152,22 +200,23 @@ const server=http.createServer(async(req,res)=>{
         typeof j.rui!=="string"||typeof j.rust!=="string"||j.rui.length>262144||j.rust.length>262144)
         return json(res,400,{error:"Invalid job or unsupported target"});
       const fingerprint=crypto.createHash("sha256").update(JSON.stringify([j.revision,j.target,j.profile,j.rui,j.rust])).digest("hex");
-      if(jobs.has(j.id)) {
-        const old=jobs.get(j.id);
+      const key=jobKey(scope,j.id);
+      if(jobs.has(key)) {
+        const old=jobs.get(key);
         return old.fingerprint===fingerprint?json(res,200,old):json(res,409,{error:"ID conflict"});
       }
       if(queue.length>=8)return json(res,429,{error:"Queue full"});
-      const dir=path.join(root,j.id),src=path.join(dir,"project");
-      fs.mkdirSync(dir);
+      const dir=jobDir(scope,j.id),src=path.join(dir,"project");
+      fs.mkdirSync(path.dirname(dir),{recursive:true});fs.mkdirSync(dir);
       for(const [name,value] of Object.entries(j.target==="android"?androidProjectFiles(j):projectFiles(j))) {
         const file=path.join(src,name);fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,value);
       }
-      const state={id:j.id,revision:j.revision,target:j.target,status:"queued",fingerprint};
-      save(state);jobs.set(j.id,state);queue.push(state);json(res,202,state);runNext();return;
+      const state={id:j.id,scope,revision:j.revision,target:j.target,status:"queued",fingerprint};
+      save(state);jobs.set(key,state);queue.push(state);json(res,202,state);runNext();return;
     }
     const match=url.pathname.match(/^\/api\/jobs\/([a-zA-Z0-9-]+)(?:\/(log|artifact))?$/);
-    if(req.method==="GET"&&match&&jobs.has(match[1])) {
-      const j=jobs.get(match[1]),dir=path.join(root,j.id);
+    if(req.method==="GET"&&match&&jobs.has(jobKey(scope,match[1]))) {
+      const j=jobs.get(jobKey(scope,match[1])),dir=jobDir(scope,j.id);
       if(!match[2])return json(res,200,j);
       if(match[2]==="log") {
         const file=path.join(dir,"build.log");
