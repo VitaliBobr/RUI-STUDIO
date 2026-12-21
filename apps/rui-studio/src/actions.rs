@@ -9,6 +9,7 @@ pub enum Action {
     Duplicate,
     Delete,
     AddGroup(Container),
+    MoveGroup(usize, usize),
     Drop(Drag, Destination),
     Place(Kind, usize, i16, i16),
     Settings(usize, u8, u8, Option<u16>),
@@ -18,6 +19,7 @@ pub struct Tools {
     pub selected: BTreeSet<usize>,
     anchor: Option<usize>,
     pub group: Option<usize>,
+    pub moving: Option<usize>,
     clip: Vec<Node>,
     pub action: Option<Action>,
 }
@@ -104,12 +106,27 @@ impl Tools {
         let name = label.trim_start();
         let depth = (label.len() - name.len()) / 3;
         let glyph = if name == "Row" { "↔" } else { "↕" };
-        let r = ui.horizontal(|ui| {
-            if depth > 0 {
-                ui.add_space(depth.min(6) as f32 * 10.);
+        let r = ui
+            .horizontal(|ui| {
+                if depth > 0 {
+                    ui.add_space(depth.min(6) as f32 * 10.);
+                }
+                panels::node_row(ui, (glyph, BLUE), name, self.group == Some(idx), false)
+            })
+            .inner;
+        if r.drag_started() && idx != 0 {
+            self.moving = Some(idx);
+        }
+        if let Some(from) = self.moving
+            && idx != from
+            && r.contains_pointer()
+        {
+            ui.painter()
+                .rect_stroke(r.rect, 3, Stroke::new(2., BLUE), egui::StrokeKind::Inside);
+            if ui.input(|i| i.pointer.primary_released() && !i.key_pressed(egui::Key::Escape)) {
+                self.action = Some(Action::MoveGroup(from, idx));
             }
-            panels::node_row(ui, (glyph, BLUE), name, self.group == Some(idx), false)
-        }).inner;
+        }
         if r.clicked() || r.secondary_clicked() {
             self.clear();
             self.group = Some(idx);
@@ -241,6 +258,9 @@ impl Studio {
         let empty = BTreeSet::new();
         let group = tools.group;
         let result = match op {
+            Action::MoveGroup(from, into) => {
+                studio_core::move_group(source, from, into).map(|s| (s, None))
+            }
             Action::AddGroup(kind) => {
                 studio_core::edit_group(source, group.unwrap_or(0), Some(kind)).map(|s| (s, None))
             }

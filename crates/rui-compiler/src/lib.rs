@@ -34,7 +34,10 @@ pub fn valid_name(s: &str) -> bool {
 }
 
 mod syntax;
-pub use syntax::{Destination, container_settings, edit_group, explicit_column, node_line, parse, patch, regroup, transfer};
+pub use syntax::{
+    Destination, container_settings, edit_group, explicit_column, move_group, node_line, parse, patch, regroup,
+    transfer,
+};
 
 fn quote(s: &str) -> String {
     format!(

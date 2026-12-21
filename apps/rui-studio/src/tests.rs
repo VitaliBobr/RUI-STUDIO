@@ -984,3 +984,14 @@ fn remove_nested_container_and_undo() -> Result<(), Box<dyn std::error::Error>> 
     assert!(added.contains("Row {"));
     Ok(())
 }
+
+#[test]
+fn move_group_with_contents() -> Result<(), Box<dyn std::error::Error>> {
+    let source = "Window Test { Column { Row { Label a }\n Column { Button b } } }";
+    let moved = studio_core::move_group(source, 1, 2)?;
+    let plan = studio_core::parse(&moved)?;
+    assert_eq!(plan.layout.len(), 1);
+    assert_eq!(plan.children.len(), 2);
+    assert!(studio_core::move_group(&moved, 1, 2).is_err());
+    Ok(())
+}

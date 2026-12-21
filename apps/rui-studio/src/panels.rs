@@ -110,7 +110,12 @@ pub(super) fn tree(
     }
     let mut headers = vec![];
     let mut depths = vec![];
-    outline_rows(&d.plan.layout, usize::from(explicit), &mut headers, &mut depths);
+    outline_rows(
+        &d.plan.layout,
+        usize::from(explicit),
+        &mut headers,
+        &mut depths,
+    );
     let mut bounds = vec![];
     for (i, n) in d.plan.children.iter().enumerate() {
         let label = n.name.as_deref().unwrap_or_else(|| n.kind.name());

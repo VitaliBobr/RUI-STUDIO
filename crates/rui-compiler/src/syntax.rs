@@ -1355,7 +1355,11 @@ pub fn edit_group(source: &str, index: usize, add: Option<Container>) -> Result<
     groups(col, &mut list);
     let group = list.get(index).ok_or_else(ambiguous)?;
     let mut text = source.to_owned();
-    let nl = if source.contains("\r\n") { "\r\n" } else { "\n" };
+    let nl = if source.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
     if let Some(kind) = add {
         let close = group.close.ok_or_else(ambiguous)?;
         let pad = indentation(source, group.tag.span.start).unwrap_or_default();
@@ -1375,4 +1379,30 @@ pub fn edit_group(source: &str, index: usize, add: Option<Container>) -> Result<
     }
     parse(&text)?;
     Ok(text)
+}
+
+pub fn move_group(source: &str, from: usize, into: usize) -> Result<String> {
+    let root = syntax(source)?;
+    let mut list = Vec::new();
+    groups(root.children.first().ok_or_else(ambiguous)?, &mut list);
+    let node = list.get(from).ok_or_else(ambiguous)?;
+    let dest = list.get(into).ok_or_else(ambiguous)?;
+    let at = dest.close.ok_or_else(ambiguous)?;
+    let span = block(node, source);
+    if from == 0 || dest.tag.span == root.tag.span || span.contains(&at) {
+        return Err(node.tag.fail("E011", "Нельзя вложить контейнер в себя"));
+    }
+    let body = source.get(span.clone()).ok_or_else(ambiguous)?;
+    let nl = if source.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let pad = indentation(source, dest.tag.span.start).unwrap_or_default();
+    let mut edits = Edits::default();
+    edits.0.push((span, String::new()));
+    edits.0.push((at..at, format!("{nl}{pad}    {body}{nl}{pad}")));
+    let next = edits.apply(source)?;
+    parse(&next)?;
+    Ok(next)
 }
