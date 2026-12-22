@@ -214,6 +214,8 @@ pub enum Layout {
 pub enum Container {
     Row,
     Column,
+    RowAligned(u8, u8),
+    ColumnAligned(u8, u8),
     Grid(u8),
     Canvas(u16, u16),
     ScrollArea(u16),
@@ -226,6 +228,8 @@ pub enum Container {
 impl Container {
     pub fn tag(self) -> &'static str {
         match self {
+            Self::RowAligned(..) => "Row",
+            Self::ColumnAligned(..) => "Column",
             Self::Center(..) => "Center",
             Self::Panel => "Panel",
             Self::Split => "Split",
@@ -240,6 +244,21 @@ impl Container {
     }
     pub fn header(self) -> String {
         match self {
+            Self::RowAligned(a, j) | Self::ColumnAligned(a, j) => {
+                let align = match a {
+                    0 => "start",
+                    1 => "center",
+                    2 => "end",
+                    _ => "stretch",
+                };
+                let justify = match j {
+                    0 => "start",
+                    1 => "center",
+                    2 => "end",
+                    _ => "space_between",
+                };
+                format!("{} align={align} justify={justify}", self.tag())
+            }
             Self::Center(x, y) => {
                 let position = |n| match n {
                     0 => "start",

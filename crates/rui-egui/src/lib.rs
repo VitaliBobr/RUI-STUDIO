@@ -534,6 +534,19 @@ fn layout(
                             .auto_shrink([false, true])
                             .show(ui, |ui| layout(ui, items, state, leaf));
                     }
+                    Container::RowAligned(align, justify)
+                    | Container::ColumnAligned(align, justify) => {
+                        aligned_flow(
+                            ui,
+                            items,
+                            state,
+                            leaf,
+                            matches!(kind, Container::RowAligned(..)),
+                            *align,
+                            *justify,
+                            *gap,
+                        );
+                    }
                     Container::Row | Container::Grid(_) | Container::Split => {
                         let mobile = mobile_layout(ui.ctx().content_rect().width());
                         if mobile {
@@ -571,6 +584,123 @@ fn layout(
                 }
             });
         });
+    }
+}
+
+/// Place each child once per frame. The previous frame supplies intrinsic sizes.
+#[allow(clippy::too_many_arguments)]
+fn aligned_flow(
+    ui: &mut Ui,
+    items: &[Layout],
+    state: &mut LayoutState,
+    leaf: &mut dyn FnMut(&mut Ui, usize),
+    horizontal: bool,
+    align: u8,
+    justify: u8,
+    gap: u8,
+) {
+    if items.is_empty() {
+        return;
+    }
+    let id = ui.make_persistent_id("flow-sizes");
+    let sizes = ui
+        .ctx()
+        .data(|d| d.get_temp::<Vec<egui::Vec2>>(id))
+        .filter(|s| s.len() == items.len())
+        .unwrap_or_else(|| vec![vec2(32., 32.); items.len()]);
+    let available = ui.available_size();
+    let height = available
+        .y
+        .min((ui.clip_rect().bottom() - ui.cursor().top()).max(1.))
+        .max(1.);
+    let width = available.x.max(1.);
+    let gap = f32::from(gap);
+    let main = |s: egui::Vec2| if horizontal { s.x } else { s.y };
+    let cross = |s: egui::Vec2| if horizontal { s.y } else { s.x };
+    let used =
+        sizes.iter().map(|s| main(*s)).sum::<f32>() + gap * items.len().saturating_sub(1) as f32;
+    let cross_used = sizes.iter().map(|s| cross(*s)).fold(1_f32, f32::max);
+    let main_size = if horizontal {
+        width
+    } else if justify == 0 {
+        used.min(height).max(1.)
+    } else {
+        height
+    };
+    let cross_size = if horizontal {
+        cross_used.min(height)
+    } else {
+        width
+    };
+    let size = if horizontal {
+        vec2(main_size, cross_size)
+    } else {
+        vec2(cross_size, main_size)
+    };
+    let (_, area) = ui.allocate_space(size);
+    let extra = (main_size - used).max(0.);
+    let mut offset = match justify {
+        1 => extra * 0.5,
+        2 => extra,
+        _ => 0.,
+    };
+    let spacing = gap
+        + if justify == 3 && items.len() > 1 {
+            extra / (items.len() - 1) as f32
+        } else {
+            0.
+        };
+    let mut measured = Vec::with_capacity(items.len());
+    for (index, item) in items.iter().enumerate() {
+        let old = sizes.get(index).copied().unwrap_or_default();
+        let delta = (cross_size - cross(old)).max(0.)
+            * match align {
+                1 => 0.5,
+                2 => 1.,
+                _ => 0.,
+            };
+        let origin = area.min
+            + if horizontal {
+                vec2(offset, delta)
+            } else {
+                vec2(delta, offset)
+            };
+        let limit = if horizontal {
+            egui::pos2(
+                area.right(),
+                if align == 3 {
+                    area.bottom()
+                } else {
+                    area.bottom().max(origin.y + 1.)
+                },
+            )
+        } else {
+            egui::pos2(
+                area.right().max(origin.x + 1.),
+                area.bottom().max(origin.y + 1.),
+            )
+        };
+        let layout_style = egui::Layout::top_down(egui::Align::Min)
+            .with_cross_justify(!horizontal && align == 3)
+            .with_main_justify(horizontal && align == 3);
+        let mut child = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt(("flow-child", index))
+                .max_rect(Rect::from_min_max(origin, limit.max(origin + vec2(1., 1.))))
+                .layout(layout_style),
+        );
+        child.set_clip_rect(ui.clip_rect());
+        layout(&mut child, std::slice::from_ref(item), state, leaf);
+        measured.push(child.min_rect().size());
+        offset += main(old) + spacing;
+    }
+    if measured
+        .iter()
+        .zip(&sizes)
+        .any(|(a, b)| (*a - *b).length() > 0.5)
+    {
+        ui.ctx().data_mut(|d| d.insert_temp(id, measured));
+        ui.ctx().request_repaint();
     }
 }
 
@@ -757,6 +887,55 @@ mod center_tests {
         let rect = result.ok_or("Нет элемента")?;
         assert!((rect.center().x - 200.).abs() < 12., "{rect:?}");
         assert!((rect.center().y - 150.).abs() < 12., "{rect:?}");
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod flow_tests {
+    use super::*;
+    #[test]
+    fn row_distributes_children() -> Result<(), &'static str> {
+        let plan = FormPlan {
+            instance: Default::default(),
+            name: "main".into(),
+            title: "Test".into(),
+            size: None,
+            gap: 8,
+            padding: 0,
+            layout: vec![Layout::Group {
+                kind: Container::RowAligned(1, 3),
+                gap: 8,
+                padding: 0,
+                items: vec![Layout::Slot, Layout::Slot],
+            }],
+            children: vec![
+                rui_model::Node::new(Kind::Label),
+                rui_model::Node::new(Kind::Label),
+            ],
+        };
+        let fields = rui_runtime::Preview::from_plan(&plan);
+        let mut events = Pending::default();
+        let anonymous = Anonymous::default();
+        let ctx = egui::Context::default();
+        let mut bounds = Vec::new();
+        for _ in 0..5 {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(400., 300.))),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                bounds = column(ui, &plan, &fields, &anonymous, &mut events, Mode::Live)
+                    .bounds
+                    .into_iter()
+                    .map(|(_, rect)| rect)
+                    .collect();
+            });
+            output.textures_delta.clear();
+        }
+        let first = bounds.first().ok_or("Нет первого элемента")?;
+        let last = bounds.last().ok_or("Нет последнего элемента")?;
+        assert!(first.left() < 15. && last.right() > 385., "{bounds:?}");
         Ok(())
     }
 }

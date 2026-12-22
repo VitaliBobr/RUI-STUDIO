@@ -90,3 +90,21 @@ fn center_nesting_and_positions() -> Result<(), Diagnostic> {
     assert!(parse("Window main\n    Center x=wrong\n        Label \"A\"").is_err());
     Ok(())
 }
+
+#[test]
+fn flow_alignment_roundtrip() -> Result<(), Diagnostic> {
+    let source = "Window main\n    Row align=center justify=space_between gap=8\n        Label \"A\"\n        Label \"B\"\n    Column align=stretch justify=end\n        Label \"C\"\n";
+    let p = parse(source)?;
+    assert!(matches!(
+        p.layout.first(),
+        Some(rui_model::Layout::Group {
+            kind: rui_model::Container::RowAligned(1, 3),
+            ..
+        })
+    ));
+    let next = flow_settings(source, 1, 2, 1)?;
+    assert!(next.contains("align=end") && next.contains("justify=center"));
+    assert!(generate(&next)?.contains("RowAligned(2, 1)"));
+    assert!(parse("Window main\n    Row align=nope").is_err());
+    Ok(())
+}

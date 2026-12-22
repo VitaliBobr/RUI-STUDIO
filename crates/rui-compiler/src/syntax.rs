@@ -1054,8 +1054,37 @@ fn collect(
                     Container::ScrollArea(dim("height", 32, 2048, 160)?)
                 }
                 _ => {
-                    e.check(&["gap", "padding"])?;
-                    if e.tag.raw == "Row" {
+                    e.check(&["gap", "padding", "align", "justify"])?;
+                    let align = match e.value("align").map(|t| t.raw) {
+                        None | Some("start") => 0,
+                        Some("center") => 1,
+                        Some("end") => 2,
+                        Some("stretch") => 3,
+                        _ => {
+                            return Err(e
+                                .tag
+                                .fail("E022", "align принимает start, center, end или stretch"));
+                        }
+                    };
+                    let justify = match e.value("justify").map(|t| t.raw) {
+                        None | Some("start") => 0,
+                        Some("center") => 1,
+                        Some("end") => 2,
+                        Some("space_between") => 3,
+                        _ => {
+                            return Err(e.tag.fail(
+                                "E022",
+                                "justify принимает start, center, end или space_between",
+                            ));
+                        }
+                    };
+                    if e.value("align").is_some() || e.value("justify").is_some() {
+                        if e.tag.raw == "Row" {
+                            Container::RowAligned(align, justify)
+                        } else {
+                            Container::ColumnAligned(align, justify)
+                        }
+                    } else if e.tag.raw == "Row" {
                         Container::Row
                     } else {
                         Container::Column
@@ -1540,6 +1569,46 @@ pub fn center_settings(source: &str, index: usize, x: u8, y: u8) -> Result<Strin
         };
         edits.prop(e, key, Some(text.to_owned()));
     }
+    let next = edits.apply(source)?;
+    parse(&next)?;
+    Ok(next)
+}
+
+/// Change alignment on an explicit Row or Column.
+pub fn flow_settings(source: &str, index: usize, align: u8, justify: u8) -> Result<String> {
+    if align > 3 || justify > 3 {
+        return Err(ambiguous());
+    }
+    if let Some(v) = indent::lower(source)? {
+        let next = flow_settings(&v.text, index, align, justify).map_err(|d| v.diagnostic(d))?;
+        return if next == v.text {
+            Ok(source.to_owned())
+        } else {
+            v.restore(&next)
+        };
+    }
+    let root = syntax(source)?;
+    let mut all = vec![];
+    groups(root.children.first().ok_or_else(ambiguous)?, &mut all);
+    let e = all.get(index).ok_or_else(ambiguous)?;
+    if !matches!(e.tag.raw, "Row" | "Column") {
+        return Err(ambiguous());
+    }
+    let mut edits = Edits::default();
+    let a = match align {
+        0 => "start",
+        1 => "center",
+        2 => "end",
+        _ => "stretch",
+    };
+    let j = match justify {
+        0 => "start",
+        1 => "center",
+        2 => "end",
+        _ => "space_between",
+    };
+    edits.prop(e, "align", Some(a.into()));
+    edits.prop(e, "justify", Some(j.into()));
     let next = edits.apply(source)?;
     parse(&next)?;
     Ok(next)
