@@ -158,14 +158,14 @@ impl rui_runtime::Fields for Ui {{
         match name {{ {set} _=>false }}
     }}
 }}
-pub struct Form {{ pub ui:Ui, pub state:State, pub plan:rui_model::FormPlan, pub anonymous:rui_runtime::Anonymous }}
+pub struct Form {{ pub ui:Ui, pub state:State, pub plan:rui_model::FormPlan, pub anonymous:rui_runtime::Anonymous, #[allow(dead_code)] pub navigation:rui_runtime::Navigation }}
 impl Form {{
     #[allow(dead_code)]
     pub fn apply(&mut self, action:rui_runtime::Action) -> Result<(),rui_runtime::ActionError> {{
         action.apply(&mut self.ui)
     }}
     pub fn __rui_new(state:State)->Self {{
-        Self {{ ui:Ui{{ {init} }},state,anonymous:Default::default(),
+        Self {{ ui:Ui{{ {init} }},state,anonymous:Default::default(),navigation:Default::default(),
             plan:rui_model::FormPlan{{instance:Default::default(),name:{name},title:{title},size:{size},gap:{gap},padding:{padding},layout:vec![{layout}],children:vec![{nodes}]}} }}
     }}
     pub fn __rui_commit(&mut self,events:rui_runtime::Pending) {{

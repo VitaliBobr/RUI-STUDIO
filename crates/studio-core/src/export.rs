@@ -339,11 +339,12 @@ impl ProjectSources {
         for (module, _) in &modules {
             main += &format!("mod {module};\n");
         }
-        main += "use rui_runtime::Pending;\ntrait Screen { fn commit(&mut self); fn draw(&mut self, ui: &mut egui::Ui); }\n";
+        main += "use rui_runtime::Pending;\ntrait Screen { fn commit(&mut self); fn draw(&mut self, ui: &mut egui::Ui); fn navigation(&mut self) -> Option<rui_runtime::NavigationRequest>; }\n";
         for (module, _) in &modules {
             main += &format!(
                 r#"
 impl Screen for ({module}::Form, Pending) {{
+    fn navigation(&mut self) -> Option<rui_runtime::NavigationRequest> {{ self.0.navigation.take() }}
     fn commit(&mut self) {{
         if !self.1.is_empty() {{ self.0.__rui_commit(std::mem::take(&mut self.1)); }}
     }}
@@ -354,19 +355,35 @@ impl Screen for ({module}::Form, Pending) {{
 "#
             );
         }
-        main += "struct App { screens: Vec<Box<dyn Screen>>, selected: usize }\nimpl App { fn new() -> Self { Self { selected: 0, screens: vec![";
+        main += "struct App { screens: Vec<Box<dyn Screen>>, router: rui_runtime::Router }\nimpl App { fn new() -> Self { Self { router: rui_runtime::Router::new(vec![";
+        for (_, name) in &modules {
+            main += &format!("{name:?},");
+        }
+        main += "]), screens: vec![";
         for (module, _) in &modules {
             main += &format!(
                 "Box::new(({module}::Form::__rui_new(Default::default()), Pending::default())),"
             );
         }
-        main += "] } } }\nimpl eframe::App for App {\nfn logic(&mut self, _: &egui::Context, _: &mut eframe::Frame) { if let Some(screen) = self.screens.get_mut(self.selected) { screen.commit(); } }\nfn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {\n egui::Panel::top(\"forms\").show_inside(ui, |ui| { ui.horizontal(|ui| {";
-        for (i, (_, name)) in modules.iter().enumerate() {
-            main += &format!(
-                "if ui.selectable_label(self.selected == {i}, {name:?}).clicked() {{ self.selected = {i}; }}"
-            );
+        main += r#"] } } }
+impl eframe::App for App {
+    fn logic(&mut self, _: &egui::Context, _: &mut eframe::Frame) {
+        if let Some(screen) = self.screens.get_mut(self.router.current()) {
+            screen.commit();
+            if let Some(request) = screen.navigation() {
+                if let Err(name) = self.router.apply(request) {
+                    eprintln!("Неизвестная форма {name}");
+                }
+            }
         }
-        main += "}); });\negui::CentralPanel::default().show_inside(ui, |ui| { if let Some(screen) = self.screens.get_mut(self.selected) { screen.draw(ui); } });\n} }\n";
+    }
+    fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
+        egui::CentralPanel::default().show_inside(ui, |ui| {
+            if let Some(screen) = self.screens.get_mut(self.router.current()) { screen.draw(ui); }
+        });
+    }
+}
+"#;
         main += r#"fn main() -> Result<(), Box<dyn std::error::Error>> {
 let mut app = App::new();
 if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--smoke")) {
