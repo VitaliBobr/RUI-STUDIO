@@ -154,6 +154,98 @@ impl Fields for Preview {
     }
 }
 
+/// A generated widget identifier carrying its concrete control type.
+pub struct WidgetKey<T> {
+    name: &'static str,
+    marker: std::marker::PhantomData<fn() -> T>,
+}
+impl<T> Copy for WidgetKey<T> {}
+impl<T> Clone for WidgetKey<T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+impl<T> WidgetKey<T> {
+    #[doc(hidden)]
+    pub const fn new(name: &'static str) -> Self {
+        Self {
+            name,
+            marker: std::marker::PhantomData,
+        }
+    }
+    pub fn name(self) -> &'static str {
+        self.name
+    }
+}
+
+/// Controls whose caption or text can be assigned.
+pub trait TextWidget {}
+/// Controls with a numeric value.
+pub trait ValueWidget {}
+macro_rules! text_widgets {
+    ($($kind:ty),* $(,)?) => { $(impl TextWidget for $kind {})* };
+}
+text_widgets!(
+    Label,
+    TextBox,
+    PasswordBox,
+    Button,
+    Image,
+    Checkbox,
+    Slider,
+    ProgressBar,
+    ComboBox,
+    RadioButton
+);
+macro_rules! value_widgets {
+    ($($kind:ty),* $(,)?) => { $(impl ValueWidget for $kind {})* };
+}
+value_widgets!(Checkbox, Slider, ProgressBar, ComboBox, RadioButton);
+
+/// An owned command that can be assembled before mutating a form.
+#[derive(Debug, Clone)]
+pub enum Action {
+    SetText { target: &'static str, text: String },
+    SetValue { target: &'static str, value: u8 },
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActionError {
+    pub target: &'static str,
+}
+impl Action {
+    pub fn set_text<T: TextWidget>(target: WidgetKey<T>, text: impl Into<String>) -> Self {
+        Self::SetText {
+            target: target.name(),
+            text: text.into(),
+        }
+    }
+    pub fn set_value<T: ValueWidget>(target: WidgetKey<T>, value: u8) -> Self {
+        Self::SetValue {
+            target: target.name(),
+            value,
+        }
+    }
+    /// Applies a command to the same fields used by the renderer.
+    pub fn apply(self, fields: &mut impl Fields) -> Result<(), ActionError> {
+        match self {
+            Self::SetText { target, text } => {
+                if fields.set(target, text) {
+                    Ok(())
+                } else {
+                    Err(ActionError { target })
+                }
+            }
+            Self::SetValue { target, value } => {
+                if fields.value(target).is_none() {
+                    return Err(ActionError { target });
+                }
+                fields.set_value(target, value);
+                Ok(())
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ClickEvent {
     pub sender: DeclKey,

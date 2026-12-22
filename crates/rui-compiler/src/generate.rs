@@ -26,6 +26,7 @@ fn binding(b: Option<&rui_model::EventBinding>) -> String {
 pub fn generate(source: &str) -> Result<String, Diagnostic> {
     let plan = parse(source)?;
     let mut fields = String::new();
+    let mut keys = String::new();
     let mut init = String::new();
     let mut get = String::new();
     let mut set = String::new();
@@ -58,6 +59,9 @@ pub fn generate(source: &str) -> Result<String, Diagnostic> {
         );
         if let Some(id) = &n.name {
             fields += &format!("pub {id}:rui_runtime::{kind},\n");
+            keys += &format!(
+                "pub const {id}:rui_runtime::WidgetKey<rui_runtime::{kind}> = rui_runtime::WidgetKey::new({id:?});\n"
+            );
             let arg = if matches!(
                 n.kind,
                 rui_model::Kind::ComboBox
@@ -141,6 +145,8 @@ fn set_value(&mut self,name:&str,value:u8){{{write}}}
     let padding = plan.padding;
     Ok(format!(
         r#"
+#[allow(non_upper_case_globals)]
+pub mod widgets {{ {keys} }}
 pub struct Ui {{ {fields} }}
 impl rui_runtime::Fields for Ui {{
 {controls}
@@ -154,6 +160,9 @@ impl rui_runtime::Fields for Ui {{
 }}
 pub struct Form {{ pub ui:Ui, pub state:State, pub plan:rui_model::FormPlan, pub anonymous:rui_runtime::Anonymous }}
 impl Form {{
+    pub fn apply(&mut self, action:rui_runtime::Action) -> Result<(),rui_runtime::ActionError> {{
+        action.apply(&mut self.ui)
+    }}
     pub fn __rui_new(state:State)->Self {{
         Self {{ ui:Ui{{ {init} }},state,anonymous:Default::default(),
             plan:rui_model::FormPlan{{instance:Default::default(),name:{name},title:{title},size:{size},gap:{gap},padding:{padding},layout:vec![{layout}],children:vec![{nodes}]}} }}
