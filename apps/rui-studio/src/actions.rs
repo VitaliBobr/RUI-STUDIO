@@ -15,6 +15,8 @@ pub enum Action {
     Settings(usize, u8, u8, Option<u16>),
     Center(usize, u8, u8),
     Flow(usize, u8, u8),
+    Divider(usize, bool, u16),
+    Split(usize, u8),
 }
 #[derive(Default)]
 pub struct Tools {
@@ -159,7 +161,12 @@ impl Tools {
         });
     }
     fn group_menu(&mut self, ui: &mut Ui) {
-        for kind in [Container::Row, Container::Column, Container::Center(1, 1)] {
+        for kind in [
+            Container::Row,
+            Container::Column,
+            Container::Center(1, 1),
+            Container::Divider(false, 0),
+        ] {
             if ui.button(format!("Вложить {}", kind.tag())).clicked() {
                 self.action = Some(Action::AddGroup(kind));
             }
@@ -199,6 +206,33 @@ impl Tools {
         title(ui, "Свойства");
         self.group_menu(ui);
         ui.label(text(kind.tag(), 16., BLUE));
+        if matches!(kind, Container::Split | Container::SplitRatio(_)) {
+            let initial = if let Container::SplitRatio(n) = kind {
+                n
+            } else {
+                50
+            };
+            let mut ratio = initial;
+            ui.add(egui::Slider::new(&mut ratio, 10..=90).text("Доля первой панели %"));
+            if ratio != initial {
+                self.action = Some(Action::Split(index, ratio));
+            }
+        }
+        if let Container::Divider(vertical, length) = kind {
+            let mut v = vertical;
+            let mut len = length;
+            ui.checkbox(&mut v, "Вертикальный");
+            ui.add(
+                egui::DragValue::new(&mut len)
+                    .range(0..=2048)
+                    .prefix("Длина "),
+            );
+            ui.label("0 — доступная длина для горизонтальной линии.");
+            if (v, len) != (vertical, length) {
+                self.action = Some(Action::Divider(index, v, len));
+            }
+            return;
+        }
         if index != 0
             && matches!(
                 kind,
@@ -378,6 +412,12 @@ impl Studio {
                         .unwrap_or_default(),
                     Some(dest),
                 )
+            }
+            Action::Split(idx, ratio) => {
+                studio_core::split_settings(source, idx, ratio).map(|s| (s, None))
+            }
+            Action::Divider(idx, vertical, length) => {
+                studio_core::divider_settings(source, idx, vertical, length).map(|s| (s, None))
             }
             Action::Flow(idx, align, justify) => {
                 studio_core::flow_settings(source, idx, align, justify).map(|s| (s, None))

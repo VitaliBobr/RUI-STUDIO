@@ -961,6 +961,7 @@ fn group(e: &Element<'_>) -> bool {
             | "ScrollArea"
             | "Scroll"
             | "Canvas"
+            | "Divider"
             | "Center"
             | "Panel"
             | "Split"
@@ -1012,6 +1013,22 @@ fn collect(
                     e.check(&["columns", "gap", "padding"])?;
                     Container::Grid(dim("columns", 1, 12, 2)? as u8)
                 }
+                "Divider" => {
+                    e.check(&["orientation", "length"])?;
+                    if !e.children.is_empty() {
+                        return Err(e.tag.fail("E022", "Divider не содержит дочерних элементов"));
+                    }
+                    let vertical = match e.value("orientation").map(|t| t.raw) {
+                        None | Some("horizontal") => false,
+                        Some("vertical") => true,
+                        _ => {
+                            return Err(e
+                                .tag
+                                .fail("E022", "orientation принимает horizontal или vertical"));
+                        }
+                    };
+                    Container::Divider(vertical, dim("length", 0, 2048, 0)?)
+                }
                 "Center" => {
                     e.check(&["x", "y", "gap", "padding"])?;
                     let position = |key| -> Result<u8> {
@@ -1025,12 +1042,18 @@ fn collect(
                     Container::Center(position("x")?, position("y")?)
                 }
                 "Panel" | "Split" => {
-                    e.check(&["gap", "padding"])?;
+                    if e.tag.raw == "Split" {
+                        e.check(&["gap", "padding", "ratio"])?;
+                    } else {
+                        e.check(&["gap", "padding"])?;
+                    }
                     if e.tag.raw == "Split" && e.children.len() > 2 {
                         return Err(e.tag.fail("E022", "Split содержит не более двух элементов"));
                     }
                     if e.tag.raw == "Panel" {
                         Container::Panel
+                    } else if e.value("ratio").is_some() {
+                        Container::SplitRatio(dim("ratio", 10, 90, 50)? as u8)
                     } else {
                         Container::Split
                     }
@@ -1609,6 +1632,65 @@ pub fn flow_settings(source: &str, index: usize, align: u8, justify: u8) -> Resu
     };
     edits.prop(e, "align", Some(a.into()));
     edits.prop(e, "justify", Some(j.into()));
+    let next = edits.apply(source)?;
+    parse(&next)?;
+    Ok(next)
+}
+
+/// Change the orientation and length of a Divider.
+pub fn divider_settings(source: &str, index: usize, vertical: bool, length: u16) -> Result<String> {
+    if length > 2048 {
+        return Err(ambiguous());
+    }
+    if let Some(v) = indent::lower(source)? {
+        let next =
+            divider_settings(&v.text, index, vertical, length).map_err(|d| v.diagnostic(d))?;
+        return if next == v.text {
+            Ok(source.to_owned())
+        } else {
+            v.restore(&next)
+        };
+    }
+    let root = syntax(source)?;
+    let mut all = vec![];
+    groups(root.children.first().ok_or_else(ambiguous)?, &mut all);
+    let e = all
+        .get(index)
+        .filter(|e| e.tag.raw == "Divider")
+        .ok_or_else(ambiguous)?;
+    let mut edits = Edits::default();
+    edits.prop(
+        e,
+        "orientation",
+        Some(if vertical { "vertical" } else { "horizontal" }.into()),
+    );
+    edits.prop(e, "length", Some(length.to_string()));
+    let next = edits.apply(source)?;
+    parse(&next)?;
+    Ok(next)
+}
+
+pub fn split_settings(source: &str, index: usize, ratio: u8) -> Result<String> {
+    if !(10..=90).contains(&ratio) {
+        return Err(ambiguous());
+    }
+    if let Some(v) = indent::lower(source)? {
+        let next = split_settings(&v.text, index, ratio).map_err(|d| v.diagnostic(d))?;
+        return if next == v.text {
+            Ok(source.to_owned())
+        } else {
+            v.restore(&next)
+        };
+    }
+    let root = syntax(source)?;
+    let mut all = vec![];
+    groups(root.children.first().ok_or_else(ambiguous)?, &mut all);
+    let e = all
+        .get(index)
+        .filter(|e| e.tag.raw == "Split")
+        .ok_or_else(ambiguous)?;
+    let mut edits = Edits::default();
+    edits.prop(e, "ratio", Some(ratio.to_string()));
     let next = edits.apply(source)?;
     parse(&next)?;
     Ok(next)

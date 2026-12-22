@@ -108,3 +108,24 @@ fn flow_alignment_roundtrip() -> Result<(), Diagnostic> {
     assert!(parse("Window main\n    Row align=nope").is_err());
     Ok(())
 }
+
+#[test]
+fn divider_orientation_and_editing() -> Result<(), Diagnostic> {
+    let source = "Window main\n    Label \"A\"\n    Divider\n    Label \"B\"\n";
+    assert!(parse(source).is_ok());
+    let next = divider_settings(source, 1, true, 80)?;
+    assert!(next.contains("orientation=vertical") && next.contains("length=80"));
+    assert!(generate(&next)?.contains("Divider(true, 80)"));
+    assert!(parse("Window main\n    Divider\n        Label \"Нет\"").is_err());
+    Ok(())
+}
+
+#[test]
+fn split_ratio_roundtrip() -> Result<(), Diagnostic> {
+    let source = "Window main\n    Split\n        Panel\n            Label \"A\"\n        Panel\n            Label \"B\"\n";
+    let next = split_settings(source, 1, 35)?;
+    assert!(next.contains("ratio=35"));
+    assert!(generate(&next)?.contains("SplitRatio(35)"));
+    assert!(split_settings(source, 1, 0).is_err());
+    Ok(())
+}
