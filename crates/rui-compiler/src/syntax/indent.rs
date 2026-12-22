@@ -177,7 +177,17 @@ pub(super) fn lower(source: &str) -> Result<Option<Lowered>> {
         let block = has_children
             || matches!(
                 tag,
-                "Window" | "Row" | "Column" | "Grid" | "Canvas" | "ScrollArea"
+                "Window"
+                    | "Row"
+                    | "Column"
+                    | "Grid"
+                    | "Canvas"
+                    | "ScrollArea"
+                    | "Scroll"
+                    | "Panel"
+                    | "Split"
+                    | "View"
+                    | "Tabs"
             );
         let brace = if block { " {" } else { "" };
         out.push(line, &format!("{prefix}{}{brace}{rest}", header.trim_end()));

@@ -53,3 +53,28 @@ fn structure() -> Result<(), Diagnostic> {
     }
     Ok(())
 }
+
+#[test]
+fn containers_and_page_selection() -> Result<(), Diagnostic> {
+    let source = r#"Window main "Контейнеры"
+    Panel padding=8
+        Tabs active=0
+            Label first "Первый"
+            Scroll height=120
+                Label second "Второй"
+        Split gap=8
+            View active=1
+                Label hidden "Скрытый"
+                Label shown "Видимый"
+            Label side "Справа"
+"#;
+    let mut plan = parse(source)?;
+    assert_eq!(plan.children.len(), 5);
+    assert!(plan.select_page(&[0, 0], 1));
+    assert!(!plan.select_page(&[0, 0], 2));
+    assert!(plan.select_page(&[0, 1, 0], 0));
+    assert!(generate(source)?.contains("Container::Tabs(0)"));
+    assert!(parse("Window main\n    Split\n        Label\n        Label\n        Label").is_err());
+    assert!(parse("Window main\n    View active=2\n        Label").is_err());
+    Ok(())
+}
