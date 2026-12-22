@@ -280,3 +280,111 @@ impl Project {
         Ok(dest)
     }
 }
+
+/// Immutable snapshot of all forms in a project.
+pub struct ProjectSources {
+    pub(crate) root: PathBuf,
+    pub(crate) forms: Vec<(String, Sources)>,
+}
+
+impl ProjectSources {
+    pub fn export(&self) -> io::Result<Project> {
+        let Some((_, first)) = self.forms.first() else {
+            return Err(io::Error::other("В проекте нет форм"));
+        };
+        // Reuse the standalone SDK export in a new project-level snapshot.
+        let project = Sources {
+            view: first.view.clone(),
+            rust: first.rust.clone(),
+            origin: std::path::absolute(self.root.join("application.rui"))?,
+        }
+        .export()?;
+        if self.forms.len() == 1 {
+            return Ok(project);
+        }
+        let mut modules = vec![(
+            "greeting".to_owned(),
+            self.forms.first().map_or("", |v| v.0.as_str()).to_owned(),
+        )];
+        let mut build = String::new();
+        for (name, source) in self.forms.iter().skip(1) {
+            let module = format!("form_{name}");
+            let dir = project.dir.join("src").join(&module);
+            fs::create_dir(&dir)?;
+            // Each form gets its own generated file. Studio templates use greeting.rs.
+            let mut rust = source.rust.clone();
+            if let Some((_, tail)) = rust.split_once(r#"include!(concat!(env!("OUT_DIR"), "/"#)
+                && let Some((old, _)) = tail.split_once(".rs\"))")
+                && rui_compiler::valid_name(old)
+            {
+                rust = rust.replace(
+                    &format!(r#"include!(concat!(env!("OUT_DIR"), "/{old}.rs"))"#),
+                    &format!(r#"include!(concat!(env!("OUT_DIR"), "/{module}.rs"))"#),
+                );
+            }
+            fs::write(dir.join("view.rui"), &source.view)?;
+            fs::write(dir.join("mod.rs"), rust)?;
+            build += &format!("rui_build::compile({module:?})?;");
+            modules.push((module, name.clone()));
+        }
+        // Keep the first form's existing generated alias logic.
+        let build_path = project.dir.join("build.rs");
+        let script = fs::read_to_string(&build_path)?;
+        let script = script
+            .strip_suffix("Ok(()) }")
+            .ok_or_else(|| io::Error::other("Неверный шаблон сборки"))?;
+        fs::write(build_path, format!("{script}{build}Ok(()) }}"))?;
+
+        let mut main = String::new();
+        for (module, _) in &modules {
+            main += &format!("mod {module};\n");
+        }
+        main += "use rui_runtime::Pending;\ntrait Screen { fn commit(&mut self); fn draw(&mut self, ui: &mut egui::Ui); }\n";
+        for (module, _) in &modules {
+            main += &format!(
+                r#"
+impl Screen for ({module}::Form, Pending) {{
+    fn commit(&mut self) {{
+        if !self.1.is_empty() {{ self.0.__rui_commit(std::mem::take(&mut self.1)); }}
+    }}
+    fn draw(&mut self, ui: &mut egui::Ui) {{
+        rui_egui::column(ui, &self.0.plan, &self.0.ui, &self.0.anonymous, &mut self.1, rui_egui::Mode::Live);
+    }}
+}}
+"#
+            );
+        }
+        main += "struct App { screens: Vec<Box<dyn Screen>>, selected: usize }\nimpl App { fn new() -> Self { Self { selected: 0, screens: vec![";
+        for (module, _) in &modules {
+            main += &format!(
+                "Box::new(({module}::Form::__rui_new(Default::default()), Pending::default())),"
+            );
+        }
+        main += "] } } }\nimpl eframe::App for App {\nfn logic(&mut self, _: &egui::Context, _: &mut eframe::Frame) { if let Some(screen) = self.screens.get_mut(self.selected) { screen.commit(); } }\nfn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {\n egui::Panel::top(\"forms\").show_inside(ui, |ui| { ui.horizontal(|ui| {";
+        for (i, (_, name)) in modules.iter().enumerate() {
+            main += &format!(
+                "if ui.selectable_label(self.selected == {i}, {name:?}).clicked() {{ self.selected = {i}; }}"
+            );
+        }
+        main += "}); });\negui::CentralPanel::default().show_inside(ui, |ui| { if let Some(screen) = self.screens.get_mut(self.selected) { screen.draw(ui); } });\n} }\n";
+        main += r#"fn main() -> Result<(), Box<dyn std::error::Error>> {
+let mut app = App::new();
+if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--smoke")) {
+let ctx = egui::Context::default(); rui_egui::configure(&ctx);
+for screen in &mut app.screens {
+let mut output = ctx.run_ui(Default::default(), |ui| screen.draw(ui));
+output.textures_delta.clear();
+if output.shapes.is_empty() { return Err("Пустой кадр".into()); }
+}
+return Ok(());
+}
+eframe::run_native("RUI", Default::default(), Box::new(move |cc| {
+rui_egui::configure(&cc.egui_ctx); Ok(Box::new(app))
+}))?;
+Ok(())
+}
+"#;
+        fs::write(project.dir.join("src/main.rs"), main)?;
+        Ok(project)
+    }
+}
