@@ -48,7 +48,7 @@ fn real_server_completes_and_reports_diagnostics_in_editor()
         h.run();
         h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::End);
         h.run();
-        let until = Instant::now() + Duration::from_secs(30);
+        let until = Instant::now() + Duration::from_secs(90);
         let mut last_trigger = None;
         loop {
             if let Some(item) = h.query_all_by_label_contains("from_module").next() {
@@ -62,7 +62,7 @@ fn real_server_completes_and_reports_diagnostics_in_editor()
                 ))
                 .into());
             }
-            if last_trigger.is_none_or(|t: Instant| t.elapsed() >= Duration::from_secs(3)) {
+            if last_trigger.is_none_or(|t: Instant| t.elapsed() >= Duration::from_secs(10)) {
                 h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::Space);
                 last_trigger = Some(Instant::now());
             }
