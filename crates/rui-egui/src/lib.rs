@@ -44,6 +44,7 @@ struct LayoutState {
     canvas_height: f32,
     next_container: usize,
     next_leaf: usize,
+    menu_titles: Vec<String>,
     design: bool,
     grid_cells: Vec<GridCell>,
 }
@@ -68,6 +69,7 @@ pub fn column(
         canvas_height: plan.size.map_or(260., |(_, h)| f32::from(h)),
         next_container: 1,
         next_leaf: 0,
+        menu_titles: plan.menu_titles.clone(),
         design: matches!(mode, Mode::Design(_)),
         grid_cells: vec![],
     };
@@ -225,6 +227,7 @@ pub fn column(
                                 r
                             };
                             if mode == Mode::Live && r.clicked() {
+                                if ui.stack().iter().any(|stack| stack.kind() == Some(egui::UiKind::Menu)) { ui.close(); }
                                 let max_dist =
                                     ui.ctx().options(|opts| opts.input_options.max_click_dist);
                                 let mut activations = ui.input(|input| {
@@ -500,6 +503,41 @@ fn layout(
                             ui.ctx().request_repaint();
                         }
                     }
+                    Container::MenuBar => {
+                        ui.horizontal_wrapped(|ui| layout(ui, items, state, leaf));
+                    }
+                    Container::ToolBar => {
+                        egui::Frame::group(ui.style()).show(ui, |ui| {
+                            aligned_flow(ui, items, state, leaf, true, 1, 0, *gap);
+                        });
+                    }
+                    Container::Menu(id) => {
+                        let title = state
+                            .menu_titles
+                            .get(usize::from(*id))
+                            .cloned()
+                            .unwrap_or_else(|| "Меню".into());
+                        let mut shown = false;
+                        ui.menu_button(title, |ui| {
+                            shown = true;
+                            layout(ui, items, state, leaf);
+                        });
+                        if !shown {
+                            for child in items {
+                                skip_layout(child, state);
+                            }
+                        }
+                    }
+                    Container::DockPanel(side) => {
+                        let id = ui.make_persistent_id("dock-panel");
+                        let panel = match side {
+                            1 => egui::Panel::left(id).default_size(180.),
+                            2 => egui::Panel::right(id).default_size(180.),
+                            3 => egui::Panel::top(id).default_size(100.),
+                            _ => egui::Panel::bottom(id).default_size(100.),
+                        };
+                        panel.show(ui, |ui| layout(ui, items, state, leaf));
+                    }
                     Container::Panel => {
                         egui::Frame::group(ui.style())
                             .show(ui, |ui| layout(ui, items, state, leaf));
@@ -532,18 +570,7 @@ fn layout(
                             if state.design || selected == i {
                                 layout(ui, std::slice::from_ref(child), state, leaf);
                             } else {
-                                fn skip(item: &Layout, state: &mut LayoutState) {
-                                    match item {
-                                        Layout::Slot => state.next_leaf += 1,
-                                        Layout::Group { items, .. } => {
-                                            state.next_container += 1;
-                                            for child in items {
-                                                skip(child, state);
-                                            }
-                                        }
-                                    }
-                                }
-                                skip(child, state);
+                                skip_layout(child, state);
                             }
                         }
                     }
@@ -626,6 +653,18 @@ fn layout(
                 }
             });
         });
+    }
+}
+
+fn skip_layout(item: &Layout, state: &mut LayoutState) {
+    match item {
+        Layout::Slot => state.next_leaf += 1,
+        Layout::Group { items, .. } => {
+            state.next_container += 1;
+            for child in items {
+                skip_layout(child, state);
+            }
+        }
     }
 }
 
@@ -964,6 +1003,7 @@ mod center_tests {
     fn center_positions_a_nested_block() -> Result<(), &'static str> {
         let plan = FormPlan {
             instance: Default::default(),
+            menu_titles: vec![],
             name: "main".into(),
             title: "Test".into(),
             size: None,
@@ -1007,6 +1047,7 @@ mod flow_tests {
     fn row_distributes_children() -> Result<(), &'static str> {
         let plan = FormPlan {
             instance: Default::default(),
+            menu_titles: vec![],
             name: "main".into(),
             title: "Test".into(),
             size: None,
@@ -1056,6 +1097,7 @@ mod split_tests {
     fn dragging_split_moves_second_pane() -> Result<(), &'static str> {
         let plan = FormPlan {
             instance: Default::default(),
+            menu_titles: vec![],
             name: "main".into(),
             title: "Test".into(),
             size: None,
@@ -1108,6 +1150,69 @@ mod split_tests {
         }
         let second = bounds.last().ok_or("Нет второй панели")?;
         assert!(second.left() < 150., "{second:?}");
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod menu_tests {
+    use super::*;
+    #[test]
+    fn closed_menu_keeps_following_widget_indices() -> Result<(), &'static str> {
+        let mut action = rui_model::Node::new(Kind::Button);
+        action.name = Some("action".into());
+        let mut body = rui_model::Node::new(Kind::Label);
+        body.name = Some("body".into());
+        let plan = FormPlan {
+            instance: Default::default(),
+            name: "main".into(),
+            title: "Test".into(),
+            size: None,
+            gap: 4,
+            padding: 0,
+            menu_titles: vec!["Файл".into()],
+            children: vec![action, body],
+            layout: vec![
+                Layout::Group {
+                    kind: Container::MenuBar,
+                    gap: 0,
+                    padding: 0,
+                    items: vec![Layout::Group {
+                        kind: Container::Menu(0),
+                        gap: 0,
+                        padding: 0,
+                        items: vec![Layout::Slot],
+                    }],
+                },
+                Layout::Group {
+                    kind: Container::DockPanel(1),
+                    gap: 0,
+                    padding: 0,
+                    items: vec![],
+                },
+                Layout::Slot,
+            ],
+        };
+        let fields = rui_runtime::Preview::from_plan(&plan);
+        let mut events = Pending::default();
+        let anonymous = Anonymous::default();
+        let ctx = egui::Context::default();
+        let mut keys = Vec::new();
+        for _ in 0..3 {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(400., 300.))),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                keys = column(ui, &plan, &fields, &anonymous, &mut events, Mode::Live)
+                    .bounds
+                    .into_iter()
+                    .map(|(key, _)| key.local)
+                    .collect();
+            });
+            output.textures_delta.clear();
+        }
+        assert_eq!(keys, vec!["body"]);
         Ok(())
     }
 }

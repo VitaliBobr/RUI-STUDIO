@@ -137,6 +137,11 @@ fn set_value(&mut self,name:&str,value:u8){{{write}}}
         }
         out
     }
+    let menu_titles: String = plan
+        .menu_titles
+        .iter()
+        .map(|title| format!("{},", literal(title)))
+        .collect();
     let layout = layout_code(&plan.layout);
     let name = literal(&plan.name);
     let title = literal(&plan.title);
@@ -166,7 +171,7 @@ impl Form {{
     }}
     pub fn __rui_new(state:State)->Self {{
         Self {{ ui:Ui{{ {init} }},state,anonymous:Default::default(),navigation:Default::default(),
-            plan:rui_model::FormPlan{{instance:Default::default(),name:{name},title:{title},size:{size},gap:{gap},padding:{padding},layout:vec![{layout}],children:vec![{nodes}]}} }}
+            plan:rui_model::FormPlan{{instance:Default::default(),name:{name},title:{title},size:{size},gap:{gap},padding:{padding},menu_titles:vec![{menu_titles}],layout:vec![{layout}],children:vec![{nodes}]}} }}
     }}
     pub fn __rui_commit(&mut self,events:rui_runtime::Pending) {{
         for (method,event) in events.dispatch_events(&self.plan,&mut self.ui,&mut self.anonymous) {{

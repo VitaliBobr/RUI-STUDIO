@@ -129,3 +129,17 @@ fn split_ratio_roundtrip() -> Result<(), Diagnostic> {
     assert!(split_settings(source, 1, 0).is_err());
     Ok(())
 }
+
+#[test]
+fn menus_and_docking() -> Result<(), Diagnostic> {
+    let source = "Window main\n    MenuBar\n        Menu title=\"Файл\"\n            Menu title=\"Экспорт\"\n                Button save \"Сохранить\"\n                    OnClick save\n    ToolBar\n        Button open \"Открыть\"\n    Panel dock=left\n        Label \"Дерево\"\n";
+    let plan = parse(source)?;
+    assert_eq!(plan.menu_titles, vec!["Файл", "Экспорт"]);
+    let next = menu_settings(source, 2, "Документ")?;
+    assert_eq!(parse(&next)?.menu_titles, vec!["Документ", "Экспорт"]);
+    let dock = dock_settings(&next, 5, 2)?;
+    assert!(dock.contains("dock=right"));
+    assert!(generate(&dock)?.contains("DockPanel(2)"));
+    assert!(parse("Window main\n    Menu title=\"Ошибка\"").is_err());
+    Ok(())
+}

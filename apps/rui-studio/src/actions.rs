@@ -2,7 +2,7 @@ use super::*;
 use std::collections::BTreeSet;
 use studio_core::{Container, Destination, Node};
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub enum Action {
     Copy,
     Paste,
@@ -17,6 +17,8 @@ pub enum Action {
     Flow(usize, u8, u8),
     Divider(usize, bool, u16),
     Split(usize, u8),
+    Dock(usize, u8),
+    MenuTitle(usize, String),
 }
 #[derive(Default)]
 pub struct Tools {
@@ -162,6 +164,9 @@ impl Tools {
     }
     fn group_menu(&mut self, ui: &mut Ui) {
         for kind in [
+            Container::MenuBar,
+            Container::Menu(0),
+            Container::ToolBar,
             Container::Row,
             Container::Column,
             Container::Center(1, 1),
@@ -206,6 +211,53 @@ impl Tools {
         title(ui, "Свойства");
         self.group_menu(ui);
         ui.label(text(kind.tag(), 16., BLUE));
+        if let Container::Menu(id) = kind {
+            let mut title = d
+                .plan
+                .menu_titles
+                .get(usize::from(id))
+                .cloned()
+                .unwrap_or_default();
+            if ui.text_edit_singleline(&mut title).changed()
+                && !title.trim().is_empty()
+                && d.plan.menu_titles.get(usize::from(id)) != Some(&title)
+            {
+                self.action = Some(Action::MenuTitle(index, title));
+            }
+        }
+        if matches!(kind, Container::Panel | Container::DockPanel(_)) {
+            let initial = if let Container::DockPanel(side) = kind {
+                side
+            } else {
+                0
+            };
+            let mut side = initial;
+            let name = match side {
+                1 => "left",
+                2 => "right",
+                3 => "top",
+                4 => "bottom",
+                _ => "none",
+            };
+            egui::ComboBox::from_id_salt(("dock", index))
+                .selected_text(name)
+                .show_ui(ui, |ui| {
+                    for (n, label) in [
+                        (0, "none"),
+                        (1, "left"),
+                        (2, "right"),
+                        (3, "top"),
+                        (4, "bottom"),
+                    ] {
+                        ui.selectable_value(&mut side, n, label);
+                    }
+                })
+                .response
+                .accessible_name("dock");
+            if side != initial {
+                self.action = Some(Action::Dock(index, side));
+            }
+        }
         if matches!(kind, Container::Split | Container::SplitRatio(_)) {
             let initial = if let Container::SplitRatio(n) = kind {
                 n
@@ -412,6 +464,12 @@ impl Studio {
                         .unwrap_or_default(),
                     Some(dest),
                 )
+            }
+            Action::MenuTitle(idx, ref title) => {
+                studio_core::menu_settings(source, idx, title).map(|s| (s, None))
+            }
+            Action::Dock(idx, side) => {
+                studio_core::dock_settings(source, idx, side).map(|s| (s, None))
             }
             Action::Split(idx, ratio) => {
                 studio_core::split_settings(source, idx, ratio).map(|s| (s, None))

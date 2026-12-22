@@ -259,6 +259,9 @@ const TAGS: &[&str] = &[
     "Grid",
     "ScrollArea",
     "Scroll",
+    "MenuBar",
+    "Menu",
+    "ToolBar",
     "Divider",
     "Center",
     "Panel",
@@ -848,6 +851,9 @@ fn rui_candidates(prefix: &[Token<'_>], source: &str, start: usize, rust: &str) 
             })
             .collect();
     }
+    if tag == "Panel" && segment.ends_with(&["dock", "="]) {
+        return names(&["none", "left", "right", "top", "bottom"]);
+    }
     if tag == "Divider" && segment.ends_with(&["orientation", "="]) {
         return names(&["horizontal", "vertical"]);
     }
@@ -880,7 +886,9 @@ fn rui_candidates(prefix: &[Token<'_>], source: &str, start: usize, rust: &str) 
         "Divider" => &["orientation", "length"],
         "Center" => &["x", "y", "gap", "padding"],
         "Column" | "Row" => &["gap", "padding", "align", "justify"],
-        "Panel" => &["gap", "padding"],
+        "Panel" => &["dock", "gap", "padding"],
+        "Menu" => &["title", "gap", "padding"],
+        "MenuBar" | "ToolBar" => &["gap", "padding"],
         "Split" => &["ratio", "gap", "padding"],
         "View" | "Tabs" => &["active", "gap", "padding"],
         "Grid" => &["columns", "gap", "padding"],
