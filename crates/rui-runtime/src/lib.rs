@@ -530,3 +530,94 @@ impl Anonymous {
         self.0.get(key).map(String::as_str)
     }
 }
+
+/// A navigation request is applied by the application host after an event handler returns.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NavigationRequest {
+    Go(String),
+    Replace(String),
+    Back,
+}
+
+/// Form-local navigation requests. The last request in a handler wins.
+#[derive(Debug, Default)]
+pub struct Navigation(Option<NavigationRequest>);
+impl Navigation {
+    pub fn go(&mut self, form: impl Into<String>) {
+        self.0 = Some(NavigationRequest::Go(form.into()));
+    }
+    pub fn replace(&mut self, form: impl Into<String>) {
+        self.0 = Some(NavigationRequest::Replace(form.into()));
+    }
+    pub fn back(&mut self) {
+        self.0 = Some(NavigationRequest::Back);
+    }
+    pub fn take(&mut self) -> Option<NavigationRequest> {
+        self.0.take()
+    }
+}
+
+/// Navigation state owned by the application host.
+pub struct Router {
+    names: Vec<&'static str>,
+    current: usize,
+    history: Vec<usize>,
+}
+impl Router {
+    pub fn new(names: Vec<&'static str>) -> Self {
+        Self {
+            names,
+            current: 0,
+            history: Vec::new(),
+        }
+    }
+    pub fn current(&self) -> usize {
+        self.current
+    }
+    /// Unknown names leave the current form and history unchanged.
+    pub fn apply(&mut self, request: NavigationRequest) -> Result<(), String> {
+        let (name, replace) = match request {
+            NavigationRequest::Back => {
+                if let Some(previous) = self.history.pop() {
+                    self.current = previous;
+                }
+                return Ok(());
+            }
+            NavigationRequest::Go(name) => (name, false),
+            NavigationRequest::Replace(name) => (name, true),
+        };
+        let next = self
+            .names
+            .iter()
+            .position(|n| *n == name)
+            .ok_or_else(|| name.clone())?;
+        if next != self.current {
+            if !replace {
+                self.history.push(self.current);
+            }
+            self.current = next;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod navigation_tests {
+    use super::*;
+    #[test]
+    fn navigation_preserves_history_on_unknown_targets() -> Result<(), String> {
+        let mut router = Router::new(vec!["main", "settings", "help"]);
+        router.apply(NavigationRequest::Go("settings".into()))?;
+        assert_eq!(router.current(), 1);
+        assert!(
+            router
+                .apply(NavigationRequest::Go("missing".into()))
+                .is_err()
+        );
+        router.apply(NavigationRequest::Replace("help".into()))?;
+        assert_eq!(router.current(), 2);
+        router.apply(NavigationRequest::Back)?;
+        assert_eq!(router.current(), 0);
+        Ok(())
+    }
+}

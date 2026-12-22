@@ -162,7 +162,11 @@ mod export_tests {
                 .as_nanos()
         ));
         let project = Project::create(&root)?;
-        project.add_form("settings", EMPTY, None)?;
+        project.add_form(
+            "settings",
+            "Window settings \"Настройки\"\n    Button home \"Назад\"\n        OnClick go_home\n",
+            Some("include!(concat!(env!(\"OUT_DIR\"), \"/greeting.rs\"));\n#[derive(Default)] pub struct State {}\nimpl Form { fn go_home(&mut self) { self.navigation.go(\"main\"); } }\n"),
+        )?;
         let exported = project.sources()?.export()?;
         assert!(exported.dir.join("src/greeting/view.rui").is_file());
         assert!(exported.dir.join("src/form_settings/view.rui").is_file());
