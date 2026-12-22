@@ -148,6 +148,7 @@ pub struct FormPlan {
     pub gap: u8,
     pub children: Vec<Node>,
     pub layout: Vec<Layout>,
+    pub menu_titles: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -212,6 +213,9 @@ pub enum Layout {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Container {
+    MenuBar,
+    Menu(u16),
+    ToolBar,
     Row,
     Column,
     RowAligned(u8, u8),
@@ -222,6 +226,7 @@ pub enum Container {
     Divider(bool, u16),
     Center(u8, u8),
     Panel,
+    DockPanel(u8),
     Split,
     SplitRatio(u8),
     View(u8),
@@ -230,11 +235,14 @@ pub enum Container {
 impl Container {
     pub fn tag(self) -> &'static str {
         match self {
+            Self::MenuBar => "MenuBar",
+            Self::Menu(_) => "Menu",
+            Self::ToolBar => "ToolBar",
             Self::RowAligned(..) => "Row",
             Self::ColumnAligned(..) => "Column",
             Self::Divider(..) => "Divider",
             Self::Center(..) => "Center",
-            Self::Panel => "Panel",
+            Self::Panel | Self::DockPanel(_) => "Panel",
             Self::Split | Self::SplitRatio(_) => "Split",
             Self::View(_) => "View",
             Self::Tabs(_) => "Tabs",
@@ -247,6 +255,18 @@ impl Container {
     }
     pub fn header(self) -> String {
         match self {
+            Self::DockPanel(side) => format!(
+                "Panel dock={}",
+                match side {
+                    1 => "left",
+                    2 => "right",
+                    3 => "top",
+                    4 => "bottom",
+                    _ => "none",
+                }
+            ),
+
+            Self::Menu(_) => "Menu title=\"Меню\"".into(),
             Self::SplitRatio(ratio) => format!("Split ratio={ratio}"),
             Self::Divider(vertical, length) => format!(
                 "Divider orientation={} length={length}",

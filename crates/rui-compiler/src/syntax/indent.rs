@@ -184,6 +184,9 @@ pub(super) fn lower(source: &str) -> Result<Option<Lowered>> {
                     | "Canvas"
                     | "ScrollArea"
                     | "Scroll"
+                    | "MenuBar"
+                    | "Menu"
+                    | "ToolBar"
                     | "Divider"
                     | "Center"
                     | "Panel"
@@ -223,7 +226,9 @@ fn render(source: &str, tabs: bool, crlf: bool) -> Result<String> {
         }
         for key in ["title", "text", "placeholder"] {
             if let Some(v) = e.value(key) {
-                if key == "text" && e.tag.raw == "TextBox" {
+                if key == "title" && e.tag.raw == "Menu" {
+                    header.push_str(" title=")
+                } else if key == "text" && e.tag.raw == "TextBox" {
                     header.push_str(" text=")
                 } else {
                     header.push(' ')

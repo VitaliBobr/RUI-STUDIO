@@ -115,13 +115,26 @@ pub(super) fn tree(
                     d.selected = None;
                 }
             }
-            Object::Group(index, kind) => tools.header(
-                ui,
-                &mut d.selected,
-                drag,
-                index,
-                &format!("{}{}", "   ".repeat(level), kind.header()),
-            ),
+            Object::Group(index, kind) => {
+                let label = if let studio_core::Container::Menu(id) = kind {
+                    format!(
+                        "Menu · {}",
+                        d.plan
+                            .menu_titles
+                            .get(usize::from(id))
+                            .map_or("Меню", String::as_str)
+                    )
+                } else {
+                    kind.header()
+                };
+                tools.header(
+                    ui,
+                    &mut d.selected,
+                    drag,
+                    index,
+                    &format!("{}{label}", "   ".repeat(level)),
+                );
+            }
             Object::Widget(i) => {
                 let Some(n) = d.plan.children.get(i) else {
                     return;
@@ -238,6 +251,8 @@ pub(super) fn tree(
             }
         }
         for kind in [
+            studio_core::Container::MenuBar,
+            studio_core::Container::ToolBar,
             studio_core::Container::Row,
             studio_core::Container::Column,
             studio_core::Container::Divider(false, 0),

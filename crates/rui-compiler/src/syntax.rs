@@ -634,7 +634,14 @@ pub fn parse(source: &str) -> Result<FormPlan> {
     let mut children = vec![];
     let mut names = BTreeSet::new();
     let mut budget = MAX_NODES;
-    let layout = collect(col, &mut children, &mut names, &mut budget)?;
+    let mut menu_titles = Vec::new();
+    let layout = collect(
+        col,
+        &mut children,
+        &mut names,
+        &mut budget,
+        &mut menu_titles,
+    )?;
     let mut sig = BTreeMap::new();
     for (index, n) in children.iter().enumerate() {
         for (kind, name, typed) in n.events() {
@@ -652,6 +659,7 @@ pub fn parse(source: &str) -> Result<FormPlan> {
         instance: Default::default(),
         size,
         layout,
+        menu_titles,
         name,
         title,
         padding: col.number("padding")?,
@@ -961,6 +969,9 @@ fn group(e: &Element<'_>) -> bool {
             | "ScrollArea"
             | "Scroll"
             | "Canvas"
+            | "MenuBar"
+            | "Menu"
+            | "ToolBar"
             | "Divider"
             | "Center"
             | "Panel"
@@ -974,12 +985,19 @@ fn collect(
     children: &mut Vec<Node>,
     names: &mut BTreeSet<String>,
     budget: &mut usize,
+    menu_titles: &mut Vec<String>,
 ) -> Result<Vec<Layout>> {
     let mut items = Vec::new();
     for e in &parent.children {
         *budget = budget
             .checked_sub(1)
             .ok_or_else(|| e.tag.fail("G002", "Не более 256 элементов и контейнеров"))?;
+        if parent.tag.raw == "MenuBar" && e.tag.raw != "Menu" {
+            return Err(e.tag.fail("E011", "MenuBar содержит только Menu"));
+        }
+        if parent.tag.raw == "Menu" && !matches!(e.tag.raw, "Menu" | "Button" | "Divider") {
+            return Err(e.tag.fail("E011", "Menu принимает Menu, Button и Divider"));
+        }
         if group(e) {
             if parent.tag.raw == "Canvas" {
                 return Err(e.tag.fail("E011", "В Canvas пока доступны только виджеты"));
@@ -1013,6 +1031,31 @@ fn collect(
                     e.check(&["columns", "gap", "padding"])?;
                     Container::Grid(dim("columns", 1, 12, 2)? as u8)
                 }
+                "MenuBar" | "ToolBar" => {
+                    e.check(&["gap", "padding"])?;
+                    if e.tag.raw == "MenuBar" {
+                        Container::MenuBar
+                    } else {
+                        Container::ToolBar
+                    }
+                }
+                "Menu" => {
+                    if !matches!(parent.tag.raw, "MenuBar" | "Menu") {
+                        return Err(e
+                            .tag
+                            .fail("E011", "Menu должен находиться в MenuBar или Menu"));
+                    }
+                    e.check(&["title", "gap", "padding"])?;
+                    let title = e
+                        .value("title")
+                        .map(Token::string)
+                        .transpose()?
+                        .unwrap_or_else(|| "Меню".into());
+                    let id = u16::try_from(menu_titles.len())
+                        .map_err(|_| e.tag.fail("G002", "Слишком много меню"))?;
+                    menu_titles.push(title);
+                    Container::Menu(id)
+                }
                 "Divider" => {
                     e.check(&["orientation", "length"])?;
                     if !e.children.is_empty() {
@@ -1045,13 +1088,25 @@ fn collect(
                     if e.tag.raw == "Split" {
                         e.check(&["gap", "padding", "ratio"])?;
                     } else {
-                        e.check(&["gap", "padding"])?;
+                        e.check(&["gap", "padding", "dock"])?;
                     }
                     if e.tag.raw == "Split" && e.children.len() > 2 {
                         return Err(e.tag.fail("E022", "Split содержит не более двух элементов"));
                     }
                     if e.tag.raw == "Panel" {
-                        Container::Panel
+                        match e.value("dock").map(|t| t.raw) {
+                            None | Some("none") => Container::Panel,
+                            Some("left") => Container::DockPanel(1),
+                            Some("right") => Container::DockPanel(2),
+                            Some("top") => Container::DockPanel(3),
+                            Some("bottom") => Container::DockPanel(4),
+                            _ => {
+                                return Err(e.tag.fail(
+                                    "E022",
+                                    "dock принимает none, left, right, top или bottom",
+                                ));
+                            }
+                        }
                     } else if e.value("ratio").is_some() {
                         Container::SplitRatio(dim("ratio", 10, 90, 50)? as u8)
                     } else {
@@ -1118,7 +1173,7 @@ fn collect(
                 kind,
                 gap: e.number("gap")?,
                 padding: e.number("padding")?,
-                items: collect(e, children, names, budget)?,
+                items: collect(e, children, names, budget, menu_titles)?,
             });
         } else {
             let n = e.node(parent.tag.raw == "Canvas")?;
@@ -1691,6 +1746,65 @@ pub fn split_settings(source: &str, index: usize, ratio: u8) -> Result<String> {
         .ok_or_else(ambiguous)?;
     let mut edits = Edits::default();
     edits.prop(e, "ratio", Some(ratio.to_string()));
+    let next = edits.apply(source)?;
+    parse(&next)?;
+    Ok(next)
+}
+
+pub fn dock_settings(source: &str, index: usize, side: u8) -> Result<String> {
+    if side > 4 {
+        return Err(ambiguous());
+    }
+    if let Some(v) = indent::lower(source)? {
+        let next = dock_settings(&v.text, index, side).map_err(|d| v.diagnostic(d))?;
+        return if next == v.text {
+            Ok(source.to_owned())
+        } else {
+            v.restore(&next)
+        };
+    }
+    let root = syntax(source)?;
+    let mut all = vec![];
+    groups(root.children.first().ok_or_else(ambiguous)?, &mut all);
+    let e = all
+        .get(index)
+        .filter(|e| e.tag.raw == "Panel")
+        .ok_or_else(ambiguous)?;
+    let value = match side {
+        1 => "left",
+        2 => "right",
+        3 => "top",
+        4 => "bottom",
+        _ => "none",
+    };
+    let mut edits = Edits::default();
+    edits.prop(e, "dock", Some(value.into()));
+    let next = edits.apply(source)?;
+    parse(&next)?;
+    Ok(next)
+}
+
+pub fn menu_settings(source: &str, index: usize, title: &str) -> Result<String> {
+    if title.is_empty() || title.len() > 256 {
+        return Err(ambiguous());
+    }
+    if let Some(v) = indent::lower(source)? {
+        let next = menu_settings(&v.text, index, title).map_err(|d| v.diagnostic(d))?;
+        return if next == v.text {
+            Ok(source.to_owned())
+        } else {
+            v.restore(&next)
+        };
+    }
+    let root = syntax(source)?;
+    let mut all = vec![];
+    groups(root.children.first().ok_or_else(ambiguous)?, &mut all);
+    let e = all
+        .get(index)
+        .filter(|e| e.tag.raw == "Menu")
+        .ok_or_else(ambiguous)?;
+    let mut edits = Edits::default();
+    edits.prop(e, "title", Some(quote(title)));
     let next = edits.apply(source)?;
     parse(&next)?;
     Ok(next)

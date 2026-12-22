@@ -35,9 +35,9 @@ pub fn valid_name(s: &str) -> bool {
 
 mod syntax;
 pub use syntax::{
-    Destination, center_settings, container_settings, convert, divider_settings, edit_group,
-    explicit_column, flow_settings, move_group, node_line, parse, patch, regroup, split_settings,
-    transfer,
+    Destination, center_settings, container_settings, convert, divider_settings, dock_settings,
+    edit_group, explicit_column, flow_settings, menu_settings, move_group, node_line, parse, patch,
+    regroup, split_settings, transfer,
 };
 
 fn quote(s: &str) -> String {
@@ -68,6 +68,7 @@ pub fn format_plan(plan: &FormPlan) -> String {
         nodes: &mut std::slice::Iter<'_, rui_model::Node>,
         s: &mut String,
         depth: usize,
+        menus: &[String],
     ) {
         let indent = "    ".repeat(depth);
         for item in items {
@@ -79,11 +80,14 @@ pub fn format_plan(plan: &FormPlan) -> String {
                 items,
             } = item
             {
-                s.push_str(&format!(
-                    "{} padding={padding} gap={gap} {{\n",
+                let header = if let rui_model::Container::Menu(id) = kind {
+                    let title = menus.get(usize::from(*id)).map_or("Меню", String::as_str);
+                    format!("Menu title={}", quote(title))
+                } else {
                     kind.header()
-                ));
-                write(items, nodes, s, depth + 1);
+                };
+                s.push_str(&format!("{header} padding={padding} gap={gap} {{\n"));
+                write(items, nodes, s, depth + 1, menus);
                 s.push_str(&format!("{indent}}}\n"));
                 continue;
             }
@@ -172,7 +176,13 @@ pub fn format_plan(plan: &FormPlan) -> String {
             s.push('\n');
         }
     }
-    write(&plan.layout, &mut plan.children.iter(), &mut s, 2);
+    write(
+        &plan.layout,
+        &mut plan.children.iter(),
+        &mut s,
+        2,
+        &plan.menu_titles,
+    );
     s.push_str("    }\n}\n");
     s
 }
