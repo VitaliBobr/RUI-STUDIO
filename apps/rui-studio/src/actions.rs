@@ -14,6 +14,7 @@ pub enum Action {
     Place(Kind, usize, i16, i16),
     Settings(usize, u8, u8, Option<u16>),
     Center(usize, u8, u8),
+    Flow(usize, u8, u8),
 }
 #[derive(Default)]
 pub struct Tools {
@@ -198,6 +199,59 @@ impl Tools {
         title(ui, "Свойства");
         self.group_menu(ui);
         ui.label(text(kind.tag(), 16., BLUE));
+        if index != 0
+            && matches!(
+                kind,
+                Container::Row
+                    | Container::Column
+                    | Container::RowAligned(..)
+                    | Container::ColumnAligned(..)
+            )
+        {
+            let (mut align, mut justify) = match kind {
+                Container::RowAligned(a, j) | Container::ColumnAligned(a, j) => (a, j),
+                _ => (0, 0),
+            };
+            let old = (align, justify);
+            let name = |n| match n {
+                0 => "start",
+                1 => "center",
+                2 => "end",
+                _ => "stretch",
+            };
+            egui::ComboBox::from_id_salt(("align", index))
+                .selected_text(name(align))
+                .show_ui(ui, |ui| {
+                    for (n, label) in [(0, "start"), (1, "center"), (2, "end"), (3, "stretch")] {
+                        ui.selectable_value(&mut align, n, label);
+                    }
+                })
+                .response
+                .accessible_name("align");
+            let label = match justify {
+                0 => "start",
+                1 => "center",
+                2 => "end",
+                _ => "space_between",
+            };
+            egui::ComboBox::from_id_salt(("justify", index))
+                .selected_text(label)
+                .show_ui(ui, |ui| {
+                    for (n, label) in [
+                        (0, "start"),
+                        (1, "center"),
+                        (2, "end"),
+                        (3, "space_between"),
+                    ] {
+                        ui.selectable_value(&mut justify, n, label);
+                    }
+                })
+                .response
+                .accessible_name("justify");
+            if (align, justify) != old {
+                self.action = Some(Action::Flow(index, align, justify));
+            }
+        }
         if let Container::Center(x, y) = kind {
             ui.label("Положение содержимого");
             egui::Grid::new(("center-position", index)).show(ui, |ui| {
@@ -324,6 +378,9 @@ impl Studio {
                         .unwrap_or_default(),
                     Some(dest),
                 )
+            }
+            Action::Flow(idx, align, justify) => {
+                studio_core::flow_settings(source, idx, align, justify).map(|s| (s, None))
             }
             Action::Center(idx, x, y) => {
                 studio_core::center_settings(source, idx, x, y).map(|s| (s, None))

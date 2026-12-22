@@ -847,6 +847,14 @@ fn rui_candidates(prefix: &[Token<'_>], source: &str, start: usize, rust: &str) 
             })
             .collect();
     }
+    if matches!(tag, "Row" | "Column") {
+        if segment.ends_with(&["align", "="]) {
+            return names(&["start", "center", "end", "stretch"]);
+        }
+        if segment.ends_with(&["justify", "="]) {
+            return names(&["start", "center", "end", "space_between"]);
+        }
+    }
     if tag == "Center" && (segment.ends_with(&["x", "="]) || segment.ends_with(&["y", "="])) {
         return names(&["start", "center", "end"]);
     }
@@ -866,7 +874,8 @@ fn rui_candidates(prefix: &[Token<'_>], source: &str, start: usize, rust: &str) 
         "Window" => &["title", "size"],
         "Canvas" => &["width", "height", "size", "padding"],
         "Center" => &["x", "y", "gap", "padding"],
-        "Column" | "Row" | "Panel" | "Split" => &["gap", "padding"],
+        "Column" | "Row" => &["gap", "padding", "align", "justify"],
+        "Panel" | "Split" => &["gap", "padding"],
         "View" | "Tabs" => &["active", "gap", "padding"],
         "Grid" => &["columns", "gap", "padding"],
         "ScrollArea" | "Scroll" => &["height", "gap", "padding"],
