@@ -961,6 +961,7 @@ fn group(e: &Element<'_>) -> bool {
             | "ScrollArea"
             | "Scroll"
             | "Canvas"
+            | "Center"
             | "Panel"
             | "Split"
             | "View"
@@ -1010,6 +1011,18 @@ fn collect(
                 "Grid" => {
                     e.check(&["columns", "gap", "padding"])?;
                     Container::Grid(dim("columns", 1, 12, 2)? as u8)
+                }
+                "Center" => {
+                    e.check(&["x", "y", "gap", "padding"])?;
+                    let position = |key| -> Result<u8> {
+                        match e.value(key).map(|t| t.raw) {
+                            None | Some("center") => Ok(1),
+                            Some("start") => Ok(0),
+                            Some("end") => Ok(2),
+                            _ => Err(e.tag.fail("E022", "Center принимает start, center или end")),
+                        }
+                    };
+                    Container::Center(position("x")?, position("y")?)
                 }
                 "Panel" | "Split" => {
                     e.check(&["gap", "padding"])?;
@@ -1493,6 +1506,40 @@ pub fn move_group(source: &str, from: usize, into: usize) -> Result<String> {
     edits
         .0
         .push((at..at, format!("{nl}{pad}    {body}{nl}{pad}")));
+    let next = edits.apply(source)?;
+    parse(&next)?;
+    Ok(next)
+}
+
+/// Update the two alignment axes of a Center container.
+pub fn center_settings(source: &str, index: usize, x: u8, y: u8) -> Result<String> {
+    if x > 2 || y > 2 {
+        return Err(ambiguous());
+    }
+    if let Some(v) = indent::lower(source)? {
+        let text = center_settings(&v.text, index, x, y).map_err(|d| v.diagnostic(d))?;
+        return if text == v.text {
+            Ok(source.to_owned())
+        } else {
+            v.restore(&text)
+        };
+    }
+    let root = syntax(source)?;
+    let mut all = vec![];
+    groups(root.children.first().ok_or_else(ambiguous)?, &mut all);
+    let e = all.get(index).ok_or_else(ambiguous)?;
+    if e.tag.raw != "Center" {
+        return Err(ambiguous());
+    }
+    let mut edits = Edits::default();
+    for (key, value) in [("x", x), ("y", y)] {
+        let text = match value {
+            0 => "start",
+            2 => "end",
+            _ => "center",
+        };
+        edits.prop(e, key, Some(text.to_owned()));
+    }
     let next = edits.apply(source)?;
     parse(&next)?;
     Ok(next)
