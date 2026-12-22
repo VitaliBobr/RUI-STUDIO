@@ -13,6 +13,7 @@ pub enum Action {
     Drop(Drag, Destination),
     Place(Kind, usize, i16, i16),
     Settings(usize, u8, u8, Option<u16>),
+    Center(usize, u8, u8),
 }
 #[derive(Default)]
 pub struct Tools {
@@ -157,7 +158,7 @@ impl Tools {
         });
     }
     fn group_menu(&mut self, ui: &mut Ui) {
-        for kind in [Container::Row, Container::Column] {
+        for kind in [Container::Row, Container::Column, Container::Center(1, 1)] {
             if ui.button(format!("Вложить {}", kind.tag())).clicked() {
                 self.action = Some(Action::AddGroup(kind));
             }
@@ -197,6 +198,19 @@ impl Tools {
         title(ui, "Свойства");
         self.group_menu(ui);
         ui.label(text(kind.tag(), 16., BLUE));
+        if let Container::Center(x, y) = kind {
+            ui.label("Положение содержимого");
+            egui::Grid::new(("center-position", index)).show(ui, |ui| {
+                for row in 0..3 {
+                    for col in 0..3 {
+                        if ui.selectable_label(x == col && y == row, "  ●  ").clicked() {
+                            self.action = Some(Action::Center(index, col, row));
+                        }
+                    }
+                    ui.end_row();
+                }
+            });
+        }
         let mut dim = match kind {
             Container::Grid(n) => Some(u16::from(n)),
             Container::ScrollArea(h) => Some(h),
@@ -310,6 +324,9 @@ impl Studio {
                         .unwrap_or_default(),
                     Some(dest),
                 )
+            }
+            Action::Center(idx, x, y) => {
+                studio_core::center_settings(source, idx, x, y).map(|s| (s, None))
             }
             Action::Settings(idx, gap, pad, dim) => {
                 studio_core::container_settings(source, idx, gap, pad, dim).map(|s| (s, None))

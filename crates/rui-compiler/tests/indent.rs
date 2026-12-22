@@ -78,3 +78,15 @@ fn containers_and_page_selection() -> Result<(), Diagnostic> {
     assert!(parse("Window main\n    View active=2\n        Label").is_err());
     Ok(())
 }
+
+#[test]
+fn center_nesting_and_positions() -> Result<(), Diagnostic> {
+    let source = "Window main\n    Center\n        Panel\n            Column\n                Label \"Привет\"\n";
+    let p = parse(source)?;
+    assert_eq!(p.children.len(), 1);
+    let next = center_settings(source, 1, 0, 2)?;
+    assert!(next.contains("x=start") && next.contains("y=end"));
+    assert!(parse(&next).is_ok());
+    assert!(parse("Window main\n    Center x=wrong\n        Label \"A\"").is_err());
+    Ok(())
+}

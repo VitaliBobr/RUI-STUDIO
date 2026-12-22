@@ -2,8 +2,8 @@
 pub mod completion;
 pub mod export;
 pub use rui_compiler::{
-    Destination, container_settings, convert, edit_group, explicit_column, format_plan, move_group,
-    node_line, parse, regroup, transfer,
+    Destination, center_settings, container_settings, convert, edit_group, explicit_column,
+    format_plan, move_group, node_line, parse, regroup, transfer,
 };
 pub use rui_model::{Container, EventBinding, EventKind, FormPlan, Kind, Layout, MAX_NODES, Node};
 use std::io;

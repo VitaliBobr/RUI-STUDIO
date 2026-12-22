@@ -258,6 +258,12 @@ const TAGS: &[&str] = &[
     "Row",
     "Grid",
     "ScrollArea",
+    "Scroll",
+    "Center",
+    "Panel",
+    "Split",
+    "View",
+    "Tabs",
     "Label",
     "TextBox",
     "PasswordBox",
@@ -771,7 +777,8 @@ fn rui_candidates(prefix: &[Token<'_>], source: &str, start: usize, rust: &str) 
                 "CheckBox" | "Checkbox" | "Slider" | "ComboBox" | "RadioButton" => {
                     return names(&["OnChange"]);
                 }
-                "Window" | "Row" | "Column" | "ScrollArea" | "Grid" | "Canvas" => {}
+                "Window" | "Row" | "Column" | "ScrollArea" | "Scroll" | "Grid" | "Canvas"
+                | "Center" | "Panel" | "Split" | "View" | "Tabs" => {}
                 _ => return Vec::new(),
             }
         }
@@ -840,6 +847,9 @@ fn rui_candidates(prefix: &[Token<'_>], source: &str, start: usize, rust: &str) 
             })
             .collect();
     }
+    if tag == "Center" && (segment.ends_with(&["x", "="]) || segment.ends_with(&["y", "="])) {
+        return names(&["start", "center", "end"]);
+    }
     if ["checked", "enabled", "visible"]
         .iter()
         .any(|key| segment.ends_with(&[key, "="]))
@@ -855,9 +865,11 @@ fn rui_candidates(prefix: &[Token<'_>], source: &str, start: usize, rust: &str) 
     let props: &[&str] = match tag {
         "Window" => &["title", "size"],
         "Canvas" => &["width", "height", "size", "padding"],
-        "Column" | "Row" => &["gap", "padding"],
+        "Center" => &["x", "y", "gap", "padding"],
+        "Column" | "Row" | "Panel" | "Split" => &["gap", "padding"],
+        "View" | "Tabs" => &["active", "gap", "padding"],
         "Grid" => &["columns", "gap", "padding"],
-        "ScrollArea" => &["height", "gap", "padding"],
+        "ScrollArea" | "Scroll" => &["height", "gap", "padding"],
         "PasswordBox" => &["placeholder", "width", "on_change", "on_submit"],
         "TextBox" => &["placeholder", "text", "width", "on_change", "on_submit"],
         "Checkbox" | "CheckBox" => &["checked", "text", "width", "on_change"],
@@ -876,7 +888,18 @@ fn rui_candidates(prefix: &[Token<'_>], source: &str, start: usize, rust: &str) 
     }
     let group = matches!(
         tag,
-        "Column" | "Row" | "Grid" | "ScrollArea" | "Canvas" | "Window"
+        "Column"
+            | "Row"
+            | "Grid"
+            | "ScrollArea"
+            | "Scroll"
+            | "Canvas"
+            | "Window"
+            | "Center"
+            | "Panel"
+            | "Split"
+            | "View"
+            | "Tabs"
     );
     if !props.is_empty() && !group {
         props.extend(["enabled", "visible"]);

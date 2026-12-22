@@ -569,6 +569,9 @@ pub(super) fn grouping(ui: &mut Ui, amount: &mut usize) -> Option<Option<studio_
             }
         });
     }
+    if ui.add(button("Center", BLUE, TINT, 108.)).clicked() {
+        action = Some(Some(Center(1, 1)));
+    }
     if ui.add(button("Canvas", BLUE, TINT, 108.)).clicked() {
         action = Some(Some(Canvas(0, 240)));
     }

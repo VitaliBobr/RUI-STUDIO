@@ -441,6 +441,45 @@ fn layout(
                         }
                     }
                     Container::Column => layout(ui, items, state, leaf),
+                    Container::Center(x, y) => {
+                        let available = ui.available_size();
+                        let viewport_height = (ui.clip_rect().bottom() - ui.cursor().top()).max(1.);
+                        let size = vec2(
+                            available.x.max(1.),
+                            available.y.min(viewport_height).max(1.),
+                        );
+                        let (_, area) = ui.allocate_space(size);
+                        let id = ui.make_persistent_id("center-size");
+                        let measured = ui
+                            .ctx()
+                            .data(|d| d.get_temp::<egui::Vec2>(id))
+                            .unwrap_or(size);
+                        let offset = |axis: u8, available: f32, used: f32| {
+                            (available - used).max(0.)
+                                * match axis {
+                                    0 => 0.,
+                                    2 => 1.,
+                                    _ => 0.5,
+                                }
+                        };
+                        let origin = area.min
+                            + vec2(
+                                offset(*x, size.x, measured.x),
+                                offset(*y, size.y, measured.y),
+                            );
+                        let mut child = ui.new_child(
+                            egui::UiBuilder::new()
+                                .max_rect(Rect::from_min_max(origin, area.max))
+                                .layout(egui::Layout::top_down(egui::Align::Min)),
+                        );
+                        child.set_clip_rect(area.intersect(ui.clip_rect()));
+                        layout(&mut child, items, state, leaf);
+                        let next = child.min_rect().size().min(size);
+                        if (next - measured).length() > 0.5 {
+                            ui.ctx().data_mut(|d| d.insert_temp(id, next));
+                            ui.ctx().request_repaint();
+                        }
+                    }
                     Container::Panel => {
                         egui::Frame::group(ui.style())
                             .show(ui, |ui| layout(ui, items, state, leaf));
@@ -676,5 +715,48 @@ mod mobile_tests {
         assert!(mobile_layout(320.));
         assert!(mobile_layout(479.9));
         assert!(!mobile_layout(480.));
+    }
+}
+
+#[cfg(test)]
+mod center_tests {
+    use super::*;
+    #[test]
+    fn center_positions_a_nested_block() -> Result<(), &'static str> {
+        let plan = FormPlan {
+            instance: Default::default(),
+            name: "main".into(),
+            title: "Test".into(),
+            size: None,
+            gap: 0,
+            padding: 0,
+            layout: vec![Layout::Group {
+                kind: Container::Center(1, 1),
+                gap: 0,
+                padding: 0,
+                items: vec![Layout::Slot],
+            }],
+            children: vec![rui_model::Node::new(Kind::Label)],
+        };
+        let fields = rui_runtime::Preview::from_plan(&plan);
+        let mut events = Pending::default();
+        let anonymous = Anonymous::default();
+        let ctx = egui::Context::default();
+        let mut result = None;
+        for _ in 0..4 {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(400., 300.))),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                let painted = column(ui, &plan, &fields, &anonymous, &mut events, Mode::Live);
+                result = painted.bounds.first().map(|(_, rect)| *rect);
+            });
+            output.textures_delta.clear();
+        }
+        let rect = result.ok_or("Нет элемента")?;
+        assert!((rect.center().x - 200.).abs() < 12., "{rect:?}");
+        assert!((rect.center().y - 150.).abs() < 12., "{rect:?}");
+        Ok(())
     }
 }

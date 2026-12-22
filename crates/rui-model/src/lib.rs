@@ -217,6 +217,7 @@ pub enum Container {
     Grid(u8),
     Canvas(u16, u16),
     ScrollArea(u16),
+    Center(u8, u8),
     Panel,
     Split,
     View(u8),
@@ -225,6 +226,7 @@ pub enum Container {
 impl Container {
     pub fn tag(self) -> &'static str {
         match self {
+            Self::Center(..) => "Center",
             Self::Panel => "Panel",
             Self::Split => "Split",
             Self::View(_) => "View",
@@ -238,6 +240,14 @@ impl Container {
     }
     pub fn header(self) -> String {
         match self {
+            Self::Center(x, y) => {
+                let position = |n| match n {
+                    0 => "start",
+                    2 => "end",
+                    _ => "center",
+                };
+                format!("Center x={} y={}", position(x), position(y))
+            }
             Self::Canvas(w, h) => {
                 let length = |n: u16| if n == 0 { "fill".into() } else { n.to_string() };
                 format!("Canvas width={} height={}", length(w), length(h))
