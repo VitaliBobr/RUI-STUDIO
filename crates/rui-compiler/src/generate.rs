@@ -145,7 +145,7 @@ fn set_value(&mut self,name:&str,value:u8){{{write}}}
     let padding = plan.padding;
     Ok(format!(
         r#"
-#[allow(non_upper_case_globals)]
+#[allow(non_upper_case_globals, dead_code)]
 pub mod widgets {{ {keys} }}
 pub struct Ui {{ {fields} }}
 impl rui_runtime::Fields for Ui {{
@@ -160,6 +160,7 @@ impl rui_runtime::Fields for Ui {{
 }}
 pub struct Form {{ pub ui:Ui, pub state:State, pub plan:rui_model::FormPlan, pub anonymous:rui_runtime::Anonymous }}
 impl Form {{
+    #[allow(dead_code)]
     pub fn apply(&mut self, action:rui_runtime::Action) -> Result<(),rui_runtime::ActionError> {{
         action.apply(&mut self.ui)
     }}
