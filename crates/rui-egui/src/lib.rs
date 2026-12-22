@@ -441,6 +441,26 @@ fn layout(
                         }
                     }
                     Container::Column => layout(ui, items, state, leaf),
+                    Container::Divider(vertical, length) => {
+                        let length = if *length == 0 {
+                            if *vertical { 32. } else { ui.available_width() }
+                        } else {
+                            f32::from(*length)
+                        };
+                        let size = if *vertical {
+                            vec2(1., length)
+                        } else {
+                            vec2(length.max(1.), 1.)
+                        };
+                        let (_, rect) = ui.allocate_space(size);
+                        let stroke = ui.visuals().widgets.noninteractive.bg_stroke;
+                        let points = if *vertical {
+                            [rect.center_top(), rect.center_bottom()]
+                        } else {
+                            [rect.left_center(), rect.right_center()]
+                        };
+                        ui.painter().line_segment(points, stroke);
+                    }
                     Container::Center(x, y) => {
                         let available = ui.available_size();
                         let viewport_height = (ui.clip_rect().bottom() - ui.cursor().top()).max(1.);
@@ -547,7 +567,29 @@ fn layout(
                             *gap,
                         );
                     }
-                    Container::Row | Container::Grid(_) | Container::Split => {
+                    Container::Split | Container::SplitRatio(_) => {
+                        let ratio = if let Container::SplitRatio(n) = kind {
+                            *n
+                        } else {
+                            50
+                        };
+                        split_panes(ui, items, state, leaf, ratio);
+                    }
+                    Container::Row | Container::Grid(_) => {
+                        if matches!(kind, Container::Row)
+                            && items.iter().any(|item| {
+                                matches!(
+                                    item,
+                                    Layout::Group {
+                                        kind: Container::Divider(..),
+                                        ..
+                                    }
+                                )
+                            })
+                        {
+                            aligned_flow(ui, items, state, leaf, true, 1, 0, *gap);
+                            return;
+                        }
                         let mobile = mobile_layout(ui.ctx().content_rect().width());
                         if mobile {
                             layout(ui, items, state, leaf);
@@ -584,6 +626,73 @@ fn layout(
                 }
             });
         });
+    }
+}
+
+/// A resizable horizontal split. The dragged ratio is local to the egui context.
+fn split_panes(
+    ui: &mut Ui,
+    items: &[Layout],
+    state: &mut LayoutState,
+    leaf: &mut dyn FnMut(&mut Ui, usize),
+    initial: u8,
+) {
+    let width = ui.available_width().max(12.);
+    let height = ui
+        .available_height()
+        .min((ui.clip_rect().bottom() - ui.cursor().top()).max(1.))
+        .max(1.);
+    let (_, area) = ui.allocate_space(vec2(width, height));
+    let id = ui.make_persistent_id("split-ratio");
+    let mut ratio = ui
+        .ctx()
+        .data(|d| d.get_temp::<(u8, f32)>(id))
+        .filter(|(old, _)| *old == initial)
+        .map_or(f32::from(initial) / 100., |(_, r)| r);
+    let divider = area.left() + width * ratio;
+    let handle = Rect::from_min_max(
+        egui::pos2(divider - 4., area.top()),
+        egui::pos2(divider + 4., area.bottom()),
+    );
+    let response = ui
+        .interact(handle, id, egui::Sense::drag())
+        .on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
+    if response.dragged()
+        && let Some(pos) = response.interact_pointer_pos()
+    {
+        ratio = ((pos.x - area.left()) / width).clamp(0.1, 0.9);
+        ui.ctx().data_mut(|d| d.insert_temp(id, (initial, ratio)));
+        ui.ctx().request_repaint();
+    }
+    let x = area.left() + width * ratio;
+    ui.painter().line_segment(
+        [egui::pos2(x, area.top()), egui::pos2(x, area.bottom())],
+        egui::Stroke::new(
+            if response.hovered() || response.dragged() {
+                2.
+            } else {
+                1.
+            },
+            ui.visuals().widgets.noninteractive.bg_stroke.color,
+        ),
+    );
+    for (index, item) in items.iter().enumerate() {
+        let rect = if index == 0 {
+            Rect::from_min_max(
+                area.min,
+                egui::pos2((x - 5.).max(area.left()), area.bottom()),
+            )
+        } else {
+            Rect::from_min_max(egui::pos2((x + 5.).min(area.right()), area.top()), area.max)
+        };
+        let mut pane = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt(("split-pane", index))
+                .max_rect(rect)
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        );
+        pane.set_clip_rect(rect.intersect(ui.clip_rect()));
+        layout(&mut pane, std::slice::from_ref(item), state, leaf);
     }
 }
 
@@ -936,6 +1045,69 @@ mod flow_tests {
         let first = bounds.first().ok_or("Нет первого элемента")?;
         let last = bounds.last().ok_or("Нет последнего элемента")?;
         assert!(first.left() < 15. && last.right() > 385., "{bounds:?}");
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod split_tests {
+    use super::*;
+    #[test]
+    fn dragging_split_moves_second_pane() -> Result<(), &'static str> {
+        let plan = FormPlan {
+            instance: Default::default(),
+            name: "main".into(),
+            title: "Test".into(),
+            size: None,
+            gap: 0,
+            padding: 0,
+            layout: vec![Layout::Group {
+                kind: Container::SplitRatio(50),
+                gap: 0,
+                padding: 0,
+                items: vec![Layout::Slot, Layout::Slot],
+            }],
+            children: vec![
+                rui_model::Node::new(Kind::Label),
+                rui_model::Node::new(Kind::Label),
+            ],
+        };
+        let fields = rui_runtime::Preview::from_plan(&plan);
+        let mut events = Pending::default();
+        let anonymous = Anonymous::default();
+        let ctx = egui::Context::default();
+        let mut bounds = Vec::new();
+        let start = egui::pos2(200., 100.);
+        let end = egui::pos2(120., 100.);
+        let pointer = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            pressed,
+            button: egui::PointerButton::Primary,
+            modifiers: Default::default(),
+        };
+        for input_events in [
+            vec![],
+            vec![egui::Event::PointerMoved(start), pointer(start, true)],
+            vec![egui::Event::PointerMoved(end)],
+            vec![pointer(end, false)],
+            vec![],
+        ] {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(400., 300.))),
+                events: input_events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                bounds = column(ui, &plan, &fields, &anonymous, &mut events, Mode::Live)
+                    .bounds
+                    .into_iter()
+                    .map(|(_, rect)| rect)
+                    .collect();
+            });
+            output.textures_delta.clear();
+        }
+        let second = bounds.last().ok_or("Нет второй панели")?;
+        assert!(second.left() < 150., "{second:?}");
         Ok(())
     }
 }

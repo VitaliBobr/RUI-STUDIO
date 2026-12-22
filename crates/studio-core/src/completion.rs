@@ -259,6 +259,7 @@ const TAGS: &[&str] = &[
     "Grid",
     "ScrollArea",
     "Scroll",
+    "Divider",
     "Center",
     "Panel",
     "Split",
@@ -847,6 +848,9 @@ fn rui_candidates(prefix: &[Token<'_>], source: &str, start: usize, rust: &str) 
             })
             .collect();
     }
+    if tag == "Divider" && segment.ends_with(&["orientation", "="]) {
+        return names(&["horizontal", "vertical"]);
+    }
     if matches!(tag, "Row" | "Column") {
         if segment.ends_with(&["align", "="]) {
             return names(&["start", "center", "end", "stretch"]);
@@ -873,9 +877,11 @@ fn rui_candidates(prefix: &[Token<'_>], source: &str, start: usize, rust: &str) 
     let props: &[&str] = match tag {
         "Window" => &["title", "size"],
         "Canvas" => &["width", "height", "size", "padding"],
+        "Divider" => &["orientation", "length"],
         "Center" => &["x", "y", "gap", "padding"],
         "Column" | "Row" => &["gap", "padding", "align", "justify"],
-        "Panel" | "Split" => &["gap", "padding"],
+        "Panel" => &["gap", "padding"],
+        "Split" => &["ratio", "gap", "padding"],
         "View" | "Tabs" => &["active", "gap", "padding"],
         "Grid" => &["columns", "gap", "padding"],
         "ScrollArea" | "Scroll" => &["height", "gap", "padding"],
@@ -910,7 +916,7 @@ fn rui_candidates(prefix: &[Token<'_>], source: &str, start: usize, rust: &str) 
             | "View"
             | "Tabs"
     );
-    if !props.is_empty() && !group {
+    if !props.is_empty() && !group && tag != "Divider" {
         props.extend(["enabled", "visible"]);
         if canvas {
             props.extend(["x", "y", "position", "height", "size"]);

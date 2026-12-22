@@ -237,7 +237,11 @@ pub(super) fn tree(
                 }
             }
         }
-        for kind in [studio_core::Container::Row, studio_core::Container::Column] {
+        for kind in [
+            studio_core::Container::Row,
+            studio_core::Container::Column,
+            studio_core::Container::Divider(false, 0),
+        ] {
             let name = format!("Добавить {}", kind.tag());
             if ui.button(name).clicked() {
                 tools.action = Some(actions::Action::AddGroup(kind));

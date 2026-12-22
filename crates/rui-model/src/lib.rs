@@ -219,9 +219,11 @@ pub enum Container {
     Grid(u8),
     Canvas(u16, u16),
     ScrollArea(u16),
+    Divider(bool, u16),
     Center(u8, u8),
     Panel,
     Split,
+    SplitRatio(u8),
     View(u8),
     Tabs(u8),
 }
@@ -230,9 +232,10 @@ impl Container {
         match self {
             Self::RowAligned(..) => "Row",
             Self::ColumnAligned(..) => "Column",
+            Self::Divider(..) => "Divider",
             Self::Center(..) => "Center",
             Self::Panel => "Panel",
-            Self::Split => "Split",
+            Self::Split | Self::SplitRatio(_) => "Split",
             Self::View(_) => "View",
             Self::Tabs(_) => "Tabs",
             Self::Canvas(..) => "Canvas",
@@ -244,6 +247,11 @@ impl Container {
     }
     pub fn header(self) -> String {
         match self {
+            Self::SplitRatio(ratio) => format!("Split ratio={ratio}"),
+            Self::Divider(vertical, length) => format!(
+                "Divider orientation={} length={length}",
+                if vertical { "vertical" } else { "horizontal" }
+            ),
             Self::RowAligned(a, j) | Self::ColumnAligned(a, j) => {
                 let align = match a {
                     0 => "start",

@@ -184,6 +184,7 @@ pub(super) fn lower(source: &str) -> Result<Option<Lowered>> {
                     | "Canvas"
                     | "ScrollArea"
                     | "Scroll"
+                    | "Divider"
                     | "Center"
                     | "Panel"
                     | "Split"
