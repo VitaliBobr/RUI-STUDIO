@@ -123,3 +123,58 @@ mod tests {
         fs::remove_dir_all(root)
     }
 }
+
+impl Project {
+    /// Capture and validate every saved form before starting a build.
+    pub fn sources(&self) -> io::Result<crate::export::ProjectSources> {
+        let mut names = self.forms()?;
+        if let Some(i) = names.iter().position(|name| name == "main") {
+            names.swap(0, i);
+        }
+        let forms = names
+            .into_iter()
+            .map(|name| {
+                let sources = self.open_form(&name)?.sources()?;
+                Ok((name, sources))
+            })
+            .collect::<io::Result<Vec<_>>>()?;
+        if forms.is_empty() {
+            return Err(io::Error::other("В проекте нет форм"));
+        }
+        Ok(crate::export::ProjectSources {
+            root: self.root.clone(),
+            forms,
+        })
+    }
+}
+
+#[cfg(test)]
+mod export_tests {
+    use super::*;
+    #[test]
+    fn exports_every_form_to_one_snapshot() -> io::Result<()> {
+        let root = std::env::temp_dir().join(format!(
+            "rui-multi-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_err(io::Error::other)?
+                .as_nanos()
+        ));
+        let project = Project::create(&root)?;
+        project.add_form("settings", EMPTY, None)?;
+        let exported = project.sources()?.export()?;
+        assert!(exported.dir.join("src/greeting/view.rui").is_file());
+        assert!(exported.dir.join("src/form_settings/view.rui").is_file());
+        assert!(fs::read_to_string(exported.dir.join("build.rs"))?.contains("form_settings"));
+        assert!(fs::read_to_string(exported.dir.join("src/main.rs"))?.contains("form_settings"));
+        if std::env::var_os("RUI_TEST_MULTI_COMPILE").is_some() {
+            let status = std::process::Command::new("cargo")
+                .args(["run", "--locked", "--", "--smoke"])
+                .current_dir(&exported.dir)
+                .status()?;
+            assert!(status.success());
+        }
+        fs::remove_dir_all(root)
+    }
+}

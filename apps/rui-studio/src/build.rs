@@ -39,11 +39,20 @@ impl Builds {
     pub fn running(&self) -> bool {
         self.job.is_some()
     }
-    pub fn start(&mut self, doc: &Document, compile: bool) -> io::Result<()> {
+    pub fn start(
+        &mut self,
+        doc: &Document,
+        project: Option<&studio_core::project::Project>,
+        compile: bool,
+    ) -> io::Result<()> {
         if self.running() {
             return Err(io::Error::other("Дождитесь завершения сборки"));
         }
-        let sources = doc.sources()?;
+        let sources = if let Some(project) = project {
+            Ok(project.sources()?)
+        } else {
+            Err(doc.sources()?)
+        };
         let (tx, rx) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
         let cancel = Arc::clone(&stop);
@@ -56,7 +65,10 @@ impl Builds {
             .name("rui-build".into())
             .spawn(move || {
                 let result = (|| {
-                    let project = sources.export()?;
+                    let project = match sources {
+                        Ok(project) => project.export()?,
+                        Err(single) => single.export()?,
+                    };
                     let _ = tx.send(Event::Project(project.clone()));
                     if compile {
                         project.build(target, &cancel).map(Some)

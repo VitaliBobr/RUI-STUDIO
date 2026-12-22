@@ -241,7 +241,7 @@ impl Studio {
         if !self.save() {
             return;
         }
-        match self.builds.start(&self.doc, compile) {
+        match self.builds.start(&self.doc, self.project.as_ref(), compile) {
             Ok(()) => {
                 self.status = if compile {
                     "Сборка…"
