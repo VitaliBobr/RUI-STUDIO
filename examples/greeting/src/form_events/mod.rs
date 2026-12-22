@@ -24,3 +24,27 @@ impl Form {
             .push(format!("Done: {}", self.ui.entry.text()));
     }
 }
+
+#[cfg(test)]
+mod action_tests {
+    use super::*;
+    use rui_runtime::Action;
+
+    #[test]
+    fn numeric_actions_clamp_and_report_missing_targets() -> Result<(), rui_runtime::ActionError> {
+        let mut form = Form::__rui_new(State::default());
+        form.apply(Action::set_value(widgets::enabled, 100))?;
+        assert!(form.ui.enabled.checked());
+        form.apply(Action::set_value(widgets::enabled, 0))?;
+        assert!(!form.ui.enabled.checked());
+        let missing = Action::SetText {
+            target: "missing",
+            text: "x".into(),
+        };
+        assert_eq!(
+            form.apply(missing),
+            Err(rui_runtime::ActionError { target: "missing" })
+        );
+        Ok(())
+    }
+}

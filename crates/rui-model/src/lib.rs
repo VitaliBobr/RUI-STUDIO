@@ -217,10 +217,18 @@ pub enum Container {
     Grid(u8),
     Canvas(u16, u16),
     ScrollArea(u16),
+    Panel,
+    Split,
+    View(u8),
+    Tabs(u8),
 }
 impl Container {
     pub fn tag(self) -> &'static str {
         match self {
+            Self::Panel => "Panel",
+            Self::Split => "Split",
+            Self::View(_) => "View",
+            Self::Tabs(_) => "Tabs",
             Self::Canvas(..) => "Canvas",
             Self::Row => "Row",
             Self::Column => "Column",
@@ -235,7 +243,9 @@ impl Container {
                 format!("Canvas width={} height={}", length(w), length(h))
             }
             Self::Grid(n) => format!("Grid columns={n}"),
-            Self::ScrollArea(h) => format!("ScrollArea height={h}"),
+            Self::ScrollArea(h) => format!("Scroll height={h}"),
+            Self::View(n) => format!("View active={n}"),
+            Self::Tabs(n) => format!("Tabs active={n}"),
             _ => self.tag().into(),
         }
     }
@@ -271,5 +281,36 @@ impl Layout {
         if insert {
             items.push(Self::Slot);
         }
+    }
+}
+
+impl FormPlan {
+    /// Select a direct child of a View or Tabs by its layout path.
+    pub fn select_page(&mut self, path: &[usize], page: u8) -> bool {
+        let mut items = &mut self.layout;
+        for (depth, index) in path.iter().enumerate() {
+            let Some(Layout::Group {
+                kind,
+                items: children,
+                ..
+            }) = items.get_mut(*index)
+            else {
+                return false;
+            };
+            if depth + 1 == path.len() {
+                if usize::from(page) >= children.len() {
+                    return false;
+                }
+                return match kind {
+                    Container::View(active) | Container::Tabs(active) => {
+                        *active = page;
+                        true
+                    }
+                    _ => false,
+                };
+            }
+            items = children;
+        }
+        false
     }
 }
