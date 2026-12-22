@@ -15,6 +15,7 @@ mod external;
 mod files;
 mod history;
 mod panels;
+mod projects;
 mod tutorial;
 use panels::{inspector, tree};
 
@@ -66,6 +67,8 @@ struct Studio {
     cosmic: Option<editor::Cosmic>,
     tools: actions::Tools,
     doc: Document,
+    project: Option<studio_core::project::Project>,
+    project_dialog: projects::ProjectDialog,
     builds: build::Builds,
     dialog: files::Dialog,
     history: history::History,
@@ -106,6 +109,8 @@ impl Studio {
                 .as_ref()
                 .map_or_else(|| "Готово".into(), |e| format!("Ошибка   {e}")),
             doc,
+            project: None,
+            project_dialog: Default::default(),
             line: None,
             jump: None,
             method: None,
@@ -276,6 +281,9 @@ impl Studio {
                         .clicked()
                     {
                         self.choose(false, None);
+                    }
+                    if ui.button("Проект").clicked() {
+                        self.project_dialog.open = true;
                     }
                     if ui
                         .add(button("История", WHITE, C::from_rgb(40, 52, 80), 76.))
@@ -669,6 +677,7 @@ impl Studio {
         }
         if !self.confirm {
             self.show_files(&ctx);
+            self.project_window(&ctx);
         }
         if self.confirm {
             egui::Modal::new(egui::Id::unique("unsaved")).show(&ctx, |ui| {
@@ -713,11 +722,23 @@ impl eframe::App for Studio {
     }
 }
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let doc = match std::env::args_os().nth(1) {
-        Some(path) => Document::open(path, TEMPLATE)?,
-        None => files::new_greeting(std::path::Path::new(""))?,
+    let arg = std::env::args_os().nth(1).map(std::path::PathBuf::from);
+    let studio = if let Some(path) = arg.as_ref().filter(|p| p.is_dir()) {
+        let project = studio_core::project::Project::open(path)?;
+        let name = project
+            .forms()?
+            .into_iter()
+            .next()
+            .ok_or("В проекте нет форм")?;
+        let mut studio = Studio::new(project.open_form(&name)?);
+        studio.project = Some(project);
+        studio
+    } else {
+        Studio::new(match arg {
+            Some(path) => Document::open(path, TEMPLATE)?,
+            None => files::new_greeting(std::path::Path::new(""))?,
+        })
     };
-    let studio = Studio::new(doc);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1180., 740.])

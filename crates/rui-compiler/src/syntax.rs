@@ -955,7 +955,16 @@ pub fn node_line(source: &str, index: usize) -> Option<usize> {
 fn group(e: &Element<'_>) -> bool {
     matches!(
         e.tag.raw,
-        "Column" | "Row" | "Grid" | "ScrollArea" | "Canvas"
+        "Column"
+            | "Row"
+            | "Grid"
+            | "ScrollArea"
+            | "Scroll"
+            | "Canvas"
+            | "Panel"
+            | "Split"
+            | "View"
+            | "Tabs"
     )
 }
 fn collect(
@@ -1002,7 +1011,32 @@ fn collect(
                     e.check(&["columns", "gap", "padding"])?;
                     Container::Grid(dim("columns", 1, 12, 2)? as u8)
                 }
-                "ScrollArea" => {
+                "Panel" | "Split" => {
+                    e.check(&["gap", "padding"])?;
+                    if e.tag.raw == "Split" && e.children.len() > 2 {
+                        return Err(e.tag.fail("E022", "Split содержит не более двух элементов"));
+                    }
+                    if e.tag.raw == "Panel" {
+                        Container::Panel
+                    } else {
+                        Container::Split
+                    }
+                }
+                "View" | "Tabs" => {
+                    e.check(&["active", "gap", "padding"])?;
+                    let active = dim("active", 0, 255, 0)? as u8;
+                    if !e.children.is_empty() && usize::from(active) >= e.children.len() {
+                        return Err(e
+                            .tag
+                            .fail("E022", "active должен указывать на дочерний элемент"));
+                    }
+                    if e.tag.raw == "View" {
+                        Container::View(active)
+                    } else {
+                        Container::Tabs(active)
+                    }
+                }
+                "ScrollArea" | "Scroll" => {
                     e.check(&["height", "gap", "padding"])?;
                     Container::ScrollArea(dim("height", 32, 2048, 160)?)
                 }

@@ -560,6 +560,15 @@ pub(super) fn grouping(ui: &mut Ui, amount: &mut usize) -> Option<Option<studio_
             }
         });
     }
+    for pair in [[Panel, Split], [View(0), Tabs(0)]] {
+        ui.horizontal(|ui| {
+            for kind in pair {
+                if ui.add(button(kind.tag(), BLUE, TINT, 108.)).clicked() {
+                    action = Some(Some(kind));
+                }
+            }
+        });
+    }
     if ui.add(button("Canvas", BLUE, TINT, 108.)).clicked() {
         action = Some(Some(Canvas(0, 240)));
     }

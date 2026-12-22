@@ -43,6 +43,7 @@ struct LayoutState {
     canvases: Vec<(usize, Rect)>,
     canvas_height: f32,
     next_container: usize,
+    next_leaf: usize,
     design: bool,
     grid_cells: Vec<GridCell>,
 }
@@ -66,6 +67,7 @@ pub fn column(
         canvases: vec![],
         canvas_height: plan.size.map_or(260., |(_, h)| f32::from(h)),
         next_container: 1,
+        next_leaf: 0,
         design: matches!(mode, Mode::Design(_)),
         grid_cells: vec![],
     };
@@ -77,10 +79,7 @@ pub fn column(
         ui.visuals_mut().override_text_color = Some(INK);
         ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::new(1., BORDER);
         ui.visuals_mut().text_edit_bg_color = Some(Color32::from_rgb(250, 251, 254));
-        let mut cursor = 0;
-        layout(ui, &plan.layout, &mut layout_state, &mut |ui| {
-            let index = cursor;
-            cursor += 1;
+        layout(ui, &plan.layout, &mut layout_state, &mut |ui, index| {
             let Some(n) = plan.children.get(index) else {
                 return;
             };
@@ -386,7 +385,12 @@ fn rgb(value: u32) -> Color32 {
     Color32::from_rgb(r, g, b)
 }
 
-fn layout(ui: &mut Ui, items: &[Layout], state: &mut LayoutState, leaf: &mut dyn FnMut(&mut Ui)) {
+fn layout(
+    ui: &mut Ui,
+    items: &[Layout],
+    state: &mut LayoutState,
+    leaf: &mut dyn FnMut(&mut Ui, usize),
+) {
     for (idx, item) in items.iter().enumerate() {
         let Layout::Group {
             kind,
@@ -395,7 +399,9 @@ fn layout(ui: &mut Ui, items: &[Layout], state: &mut LayoutState, leaf: &mut dyn
             items,
         } = item
         else {
-            leaf(ui);
+            let index = state.next_leaf;
+            state.next_leaf += 1;
+            leaf(ui, index);
             continue;
         };
         let container = state.next_container;
@@ -429,10 +435,59 @@ fn layout(ui: &mut Ui, items: &[Layout], state: &mut LayoutState, leaf: &mut dyn
                         let mut surface = ui.new_child(egui::UiBuilder::new().max_rect(rect));
                         surface.set_clip_rect(rect.intersect(ui.clip_rect()));
                         for _ in items {
-                            leaf(&mut surface);
+                            let index = state.next_leaf;
+                            state.next_leaf += 1;
+                            leaf(&mut surface, index);
                         }
                     }
                     Container::Column => layout(ui, items, state, leaf),
+                    Container::Panel => {
+                        egui::Frame::group(ui.style())
+                            .show(ui, |ui| layout(ui, items, state, leaf));
+                    }
+                    Container::View(active) | Container::Tabs(active) => {
+                        let tab_id = ui.make_persistent_id("selected-tab");
+                        let mut selected = usize::from(*active);
+                        if matches!(kind, Container::Tabs(_)) && !state.design {
+                            selected = ui
+                                .ctx()
+                                .data(|d| d.get_temp::<(u8, usize)>(tab_id))
+                                .filter(|(initial, _)| initial == active)
+                                .map_or(selected, |(_, page)| page);
+                            ui.horizontal_wrapped(|ui| {
+                                for i in 0..items.len() {
+                                    if ui
+                                        .selectable_label(
+                                            selected == i,
+                                            format!("Вкладка {}", i + 1),
+                                        )
+                                        .clicked()
+                                    {
+                                        selected = i;
+                                        ui.ctx().data_mut(|d| d.insert_temp(tab_id, (*active, i)));
+                                    }
+                                }
+                            });
+                        }
+                        for (i, child) in items.iter().enumerate() {
+                            if state.design || selected == i {
+                                layout(ui, std::slice::from_ref(child), state, leaf);
+                            } else {
+                                fn skip(item: &Layout, state: &mut LayoutState) {
+                                    match item {
+                                        Layout::Slot => state.next_leaf += 1,
+                                        Layout::Group { items, .. } => {
+                                            state.next_container += 1;
+                                            for child in items {
+                                                skip(child, state);
+                                            }
+                                        }
+                                    }
+                                }
+                                skip(child, state);
+                            }
+                        }
+                    }
                     Container::ScrollArea(height) => {
                         egui::ScrollArea::vertical()
                             .id_salt("scroll")
@@ -440,7 +495,7 @@ fn layout(ui: &mut Ui, items: &[Layout], state: &mut LayoutState, leaf: &mut dyn
                             .auto_shrink([false, true])
                             .show(ui, |ui| layout(ui, items, state, leaf));
                     }
-                    Container::Row | Container::Grid(_) => {
+                    Container::Row | Container::Grid(_) | Container::Split => {
                         let mobile = mobile_layout(ui.ctx().content_rect().width());
                         if mobile {
                             layout(ui, items, state, leaf);
@@ -490,7 +545,7 @@ fn draw_grid(
     ui: &mut Ui,
     grid: GridRows<'_>,
     state: &mut LayoutState,
-    leaf: &mut dyn FnMut(&mut Ui),
+    leaf: &mut dyn FnMut(&mut Ui, usize),
 ) {
     let count = grid.count;
     let items = grid.items;
